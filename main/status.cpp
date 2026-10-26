@@ -1,0 +1,131 @@
+#include "status.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "bench.h"
+#include "capture.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_rom_crc.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "heapmark.h"
+#include "jsonw.h"
+#include "leds.h"
+#include "mic.h"
+#include "net.h"
+#include "ota.h"
+#include "prph_mic_curve.h"
+#include "prph_vendor.h"
+#include "settings.h"
+#include "show.h"
+
+namespace lt::status {
+
+namespace {
+const char* reset_reason() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "poweron";
+        case ESP_RST_EXT: return "external";
+        case ESP_RST_SW: return "software";
+        case ESP_RST_PANIC: return "panic";
+        case ESP_RST_INT_WDT: return "int_wdt";
+        case ESP_RST_TASK_WDT: return "task_wdt";
+        case ESP_RST_WDT: return "wdt";
+        case ESP_RST_DEEPSLEEP: return "deepsleep";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_SDIO: return "sdio";
+        default: return "unknown";
+    }
+}
+
+// CRC-32 over the curve, the floor and the gain exactly as compiled in: what /status reports as the curve hash.
+uint32_t curve_crc() {
+    uint32_t c = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(prph::MIC_CURVE_BANDS), sizeof prph::MIC_CURVE_BANDS);
+    c = esp_rom_crc32_le(c, reinterpret_cast<const uint8_t*>(prph::MIC_FLOOR_DB), sizeof prph::MIC_FLOOR_DB);
+    const float g = prph::MIC_GAIN;
+    return esp_rom_crc32_le(c, reinterpret_cast<const uint8_t*>(&g), sizeof g);
+}
+
+constexpr uint32_t kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+}  // namespace
+
+size_t render(char* buf, size_t cap) {
+    JsonW j(buf, cap);
+    const esp_app_desc_t* d = esp_app_get_description();
+    j.obj();
+    j.obj("fw");
+    j.kv("name", d->project_name);
+    j.kv("version", d->version);
+    j.kv("idf", d->idf_ver);
+    j.kv("built", d->date);
+    j.kv("time", d->time);
+    j.kv("prph_core", PRPH_CORE_COMMIT);
+#if PRPH_SPIKE
+    j.kv("spike", true);
+#else
+    j.kv("spike", false);
+#endif
+    j.kv("reset_reason", reset_reason());
+    j.end_obj();
+    j.kv("uptime_s", static_cast<unsigned long>(esp_timer_get_time() / 1000000));
+
+    j.obj("heap");
+    j.kv("free", static_cast<unsigned long>(heap_caps_get_free_size(kInternal)));
+    j.kv("min_free", static_cast<unsigned long>(heap_caps_get_minimum_free_size(kInternal)));
+    j.kv("largest", static_cast<unsigned long>(heap_caps_get_largest_free_block(kInternal)));
+    const HeapMark* marks = nullptr;
+    const int nm = heap_marks(&marks);
+    j.arr("stages");
+    for (int i = 0; i < nm; ++i) {
+        j.obj();
+        j.kv("stage", marks[i].stage);
+        j.kv("free", static_cast<unsigned long>(marks[i].free));
+        j.kv("largest", static_cast<unsigned long>(marks[i].largest));
+        j.end_obj();
+    }
+    j.end_arr();
+    j.end_obj();
+
+    net::status_json(j);
+    show::status_json(j);
+    mic::status_json(j);
+
+    char crc[12];
+    snprintf(crc, sizeof crc, "0x%08lx", static_cast<unsigned long>(curve_crc()));
+    j.obj("curve");
+    j.kv("version", prph::MIC_CURVE_VERSION);
+    j.kv("bands", prph::MIC_BANDS);
+    j.kv("measured", prph::MIC_MEASURED);
+    j.kv("capture_sha256", prph::MIC_CAPTURE_SHA256);
+    j.kv("crc32", crc);
+    j.kvf("gain", prph::MIC_GAIN, 6);
+    j.end_obj();
+
+    leds::status_json(j);
+    capture::status_json(j);
+    ota::status_json(j);
+    settings_json(j);
+    bench::status_json(j);
+    j.end_obj();
+
+    size_t n = j.size();
+    if (!j.ok()) {
+        n = static_cast<size_t>(snprintf(buf, cap, "{\"truncated\":true,\"buffer_bytes\":%u}", static_cast<unsigned>(cap)));
+    }
+    return n;
+}
+
+void log_line() {
+    // The same document /status serves, one line, so a console log alone carries the numbers.
+    constexpr size_t kBytes = 6144;
+    char* buf = static_cast<char*>(heap_caps_malloc(kBytes, kInternal));
+    if (buf == nullptr) return;
+    render(buf, kBytes);
+    printf("status %s\n", buf);
+    heap_caps_free(buf);
+}
+
+}  // namespace lt::status

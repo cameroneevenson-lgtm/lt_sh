@@ -1,0 +1,2 @@
+# Overlay for tools/build.py --no-spike: the build without the G1b benchmarks and test pattern.
+CONFIG_PRPH_SPIKE=n

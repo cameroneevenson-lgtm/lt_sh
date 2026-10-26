@@ -1,0 +1,175 @@
+#include "settings.h"
+
+#include <cstdint>
+#include <cstring>
+
+#include "esp_log.h"
+#include "jsonw.h"
+#include "nvs.h"
+#include "prph/buffers.h"
+#include "prph_constants.h"
+#include "prph_mic_curve.h"
+
+namespace lt {
+
+namespace {
+const char* TAG = "settings";
+
+// The reference unit's wiring (prph_strk/docs/ESP32_PORT_PLAN.md, "Target hardware", G0 2026-10-26).
+constexpr Pins kPins = {
+    .led = {16, 12},
+    .mic_clk = 15,
+    .mic_data = 32,
+    .eth_mdc = 23,
+    .eth_mdio = 33,
+    .eth_power = 5,
+    .eth_phy_addr = 1,
+    .eth_clk_in = 0,
+};
+
+Settings make_defaults() {
+    Settings s{};
+    s.n_leds[0] = 144;  // one logical strip of 288 across the two outputs
+    s.n_leds[1] = 144;
+    s.mirror = false;   // bass at LED 0, treble at the last LED (the PC's [wled] mirror = false)
+    s.n_virtual = 144;
+    s.max_ma = prph::wled_output::MAX_MA_DEFAULT;
+    s.ma_per_led = prph::wled_output::MA_PER_LED_DEFAULT;
+    s.idle_ma_per_led = prph::wled_output::IDLE_MA_PER_LED_DEFAULT;
+    s.gain = prph::MIC_GAIN;
+    s.melody_glow = false;
+    s.colour_clock = false;
+    s.analysis_hz = 25;
+    s.mic_right_slot = false;
+    return s;
+}
+
+Settings g_settings = make_defaults();
+int g_from_nvs = 0;
+
+bool get_i32(nvs_handle_t h, const char* key, int lo, int hi, int& out) {
+    int32_t v = 0;
+    if (nvs_get_i32(h, key, &v) != ESP_OK) return false;
+    if (v < lo || v > hi) {
+        ESP_LOGW(TAG, "%s=%ld out of range [%d, %d]: default kept", key, static_cast<long>(v), lo, hi);
+        return false;
+    }
+    out = static_cast<int>(v);
+    ++g_from_nvs;
+    return true;
+}
+
+bool get_bool(nvs_handle_t h, const char* key, bool& out) {
+    uint8_t v = 0;
+    if (nvs_get_u8(h, key, &v) != ESP_OK) return false;
+    out = v != 0;
+    ++g_from_nvs;
+    return true;
+}
+
+// Floats are stored as their IEEE-754 bit pattern in a u32 (NVS has no float type).
+bool get_float(nvs_handle_t h, const char* key, float lo, float hi, float& out) {
+    uint32_t bits = 0;
+    if (nvs_get_u32(h, key, &bits) != ESP_OK) return false;
+    float v;
+    std::memcpy(&v, &bits, sizeof v);
+    if (!(v >= lo && v <= hi)) {
+        ESP_LOGW(TAG, "%s out of range: default kept", key);
+        return false;
+    }
+    out = v;
+    ++g_from_nvs;
+    return true;
+}
+}  // namespace
+
+const Pins& pins() { return kPins; }
+const Settings& settings() { return g_settings; }
+int settings_from_nvs() { return g_from_nvs; }
+
+void settings_load() {
+    Settings s = make_defaults();
+    g_from_nvs = 0;
+    nvs_handle_t h;
+    if (nvs_open("lt_sh", NVS_READONLY, &h) == ESP_OK) {
+        get_i32(h, "n_leds0", 0, prph::kMaxLeds, s.n_leds[0]);
+        get_i32(h, "n_leds1", 0, prph::kMaxLeds, s.n_leds[1]);
+        get_bool(h, "mirror", s.mirror);
+        get_i32(h, "n_virtual", 1, prph::kMaxVirtual, s.n_virtual);
+        get_float(h, "max_ma", 0.0f, 100000.0f, s.max_ma);
+        get_float(h, "ma_led", 0.0f, 1000.0f, s.ma_per_led);
+        get_float(h, "idle_ma", 0.0f, 100.0f, s.idle_ma_per_led);
+        get_float(h, "gain", 0.0f, 1000.0f, s.gain);
+        get_bool(h, "mel_glow", s.melody_glow);
+        get_bool(h, "col_clock", s.colour_clock);
+        get_i32(h, "an_hz", 25, 50, s.analysis_hz);
+        get_bool(h, "mic_right", s.mic_right_slot);
+        nvs_close(h);
+    }  // no namespace yet = all defaults
+    if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 25;
+    if (s.n_leds[0] + s.n_leds[1] > prph::kMaxLeds) {
+        ESP_LOGW(TAG, "n_leds %d + %d > %d: defaults kept", s.n_leds[0], s.n_leds[1], prph::kMaxLeds);
+        s.n_leds[0] = 144;
+        s.n_leds[1] = 144;
+    }
+    g_settings = s;
+    ESP_LOGI(TAG, "%d setting(s) from NVS; LEDs %d + %d, virtual %d, %d Hz analysis, max %.0f mA", g_from_nvs,
+             s.n_leds[0], s.n_leds[1], s.n_virtual, s.analysis_hz, static_cast<double>(s.max_ma));
+}
+
+int n_leds_total() { return g_settings.n_leds[0] + g_settings.n_leds[1]; }
+
+prph::Config core_config() {
+    const Settings& s = g_settings;
+    prph::Config c;
+    c.sample_rate = 22050.0f;
+    c.analysis_hz = s.analysis_hz;
+    c.n_leds[0] = s.n_leds[0];
+    c.n_leds[1] = s.n_leds[1];
+    c.mirror = s.mirror;
+    c.n_virtual = s.n_virtual;
+    c.max_ma = s.max_ma;
+    c.ma_per_led = s.ma_per_led;
+    c.idle_ma_per_led = s.idle_ma_per_led;
+    c.gain = s.gain;
+    c.melody_glow = s.melody_glow;
+    c.colour_clock = s.colour_clock;
+    c.mic_curve = true;  // the device always applies prph_mic_curve.h (unity until measured)
+    return c;
+}
+
+void settings_json(JsonW& j) {
+    const Settings& s = g_settings;
+    j.obj("settings");
+    j.kv("from_nvs", g_from_nvs);
+    j.arr("n_leds");
+    j.kv(nullptr, s.n_leds[0]);
+    j.kv(nullptr, s.n_leds[1]);
+    j.end_arr();
+    j.kv("mirror", s.mirror);
+    j.kv("n_virtual", s.n_virtual);
+    j.kvf("max_ma", s.max_ma, 1);
+    j.kvf("ma_per_led", s.ma_per_led, 2);
+    j.kvf("idle_ma_per_led", s.idle_ma_per_led, 2);
+    j.kvf("gain", s.gain, 4);
+    j.kv("melody_glow", s.melody_glow);
+    j.kv("colour_clock", s.colour_clock);
+    j.kv("analysis_hz", s.analysis_hz);
+    j.kv("mic_right_slot", s.mic_right_slot);
+    j.obj("pins");
+    j.arr("led");
+    j.kv(nullptr, kPins.led[0]);
+    j.kv(nullptr, kPins.led[1]);
+    j.end_arr();
+    j.kv("mic_clk", kPins.mic_clk);
+    j.kv("mic_data", kPins.mic_data);
+    j.kv("eth_mdc", kPins.eth_mdc);
+    j.kv("eth_mdio", kPins.eth_mdio);
+    j.kv("eth_power", kPins.eth_power);
+    j.kv("eth_phy_addr", kPins.eth_phy_addr);
+    j.kv("eth_clk_in", kPins.eth_clk_in);
+    j.end_obj();
+    j.end_obj();
+}
+
+}  // namespace lt

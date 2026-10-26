@@ -1,0 +1,12 @@
+idf_component_register(
+    SRCS app_main.cpp settings.cpp heapmark.cpp net.cpp mic.cpp capture.cpp leds.cpp show.cpp http.cpp ota.cpp
+         status.cpp bench.cpp
+    INCLUDE_DIRS .
+    REQUIRES prph_core esp_eth esp_netif esp_event esp_http_server app_update esp_app_format nvs_flash
+             esp_driver_i2s esp_driver_rmt esp_driver_gpio esp_timer heap esp_rom)
+
+# The same no-contraction float arithmetic as the desktop build of prph_core (see README "Float flags").
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-fast-math -ffp-contract=off)
+if(CONFIG_PRPH_SPIKE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PRPH_SPIKE=1)
+endif()

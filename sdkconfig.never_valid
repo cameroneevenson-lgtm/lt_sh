@@ -1,0 +1,3 @@
+# Overlay for tools/build.py --never-valid: the OTA rollback test build. It never marks itself valid and
+# restarts after 20 s, so the bootloader rolls back to the previous slot. Only ever sent over POST /ota.
+CONFIG_PRPH_NEVER_VALID=y

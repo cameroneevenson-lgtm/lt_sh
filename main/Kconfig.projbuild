@@ -1,0 +1,19 @@
+menu "lt_sh"
+
+    config PRPH_SPIKE
+        bool "G1b spike: the device benchmarks at boot and the LED test pattern"
+        default y
+        help
+            Runs the G1b micro-benchmarks on core 0 before the show starts (results on /status under
+            "bench" and on the console) and draws a test pattern with a mic level bar instead of the
+            (stub) show. Defines PRPH_SPIKE=1 for the main component.
+
+    config PRPH_NEVER_VALID
+        bool "OTA rollback test: never mark this build valid"
+        default n
+        help
+            The deliberately broken build for the G1b rollback check: it runs normally but never calls
+            esp_ota_mark_app_valid_cancel_rollback() and restarts after 20 s, so the bootloader rolls
+            back to the previous slot. Send it only over POST /ota, never as the USB-C image.
+
+endmenu

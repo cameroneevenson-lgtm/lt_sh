@@ -1,0 +1,8 @@
+# lt_sh partition table, 4 MB flash: two OTA slots of 0x1E0000 (1.875 MB), no factory app.
+# The merged image (dist/*_merged.bin) is written at 0x0 over USB-C; POST /ota writes the other slot.
+# 0x11000-0x1FFFF and 0x3E0000-0x3FFFFF are unused (the app slots start on a 64 KB boundary).
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+otadata,  data, ota,     0xf000,   0x2000
+ota_0,    app,  ota_0,   0x20000,  0x1E0000
+ota_1,    app,  ota_1,   0x200000, 0x1E0000

@@ -1,0 +1,51 @@
+// Firmware settings: the board's wiring (compile-time, the GL-C-618WL's G0 readout) and the installation's
+// settings (NVS namespace "lt_sh", defaults = the PC's [wled] defaults and this unit's wiring).
+// Every pin number lives in settings.cpp; a pin typed anywhere else is a bug.
+#pragma once
+
+#include <cstddef>
+
+#include "prph/config.h"
+
+namespace lt {
+
+struct Pins {
+    int led[2];        // output 1 (LEDs 0..n0-1), output 2 (the next n1)
+    int mic_clk;       // PDM clock (out)
+    int mic_data;      // PDM data (in)
+    int eth_mdc;
+    int eth_mdio;
+    int eth_power;     // LAN8720 power/reset line (WLED's "eth_power"); driven by the IDF PHY reset
+    int eth_phy_addr;
+    int eth_clk_in;    // RMII 50 MHz clock input; fixed to GPIO 0 by the chip and sdkconfig
+};
+
+struct Settings {
+    int n_leds[2];
+    bool mirror;
+    int n_virtual;
+    float max_ma;
+    float ma_per_led;
+    float idle_ma_per_led;
+    float gain;            // linear multiplier on the float samples
+    bool melody_glow;
+    bool colour_clock;
+    int analysis_hz;       // 25 or 50
+    bool mic_right_slot;   // PDM slot: false = left (the IDF mono default), true = right
+};
+
+const Pins& pins();
+const Settings& settings();
+
+// Reads NVS over the defaults (missing or out-of-range keys keep the default). Call once, after nvs_flash_init.
+void settings_load();
+// How many keys came from NVS rather than the defaults.
+int settings_from_nvs();
+
+int n_leds_total();
+prph::Config core_config();
+
+class JsonW;
+void settings_json(JsonW& j);
+
+}  // namespace lt
