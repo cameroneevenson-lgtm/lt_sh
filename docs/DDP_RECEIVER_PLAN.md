@@ -125,3 +125,5 @@ WLED. The 4 MB backup in `prph_strk/_runtime/wled_backup/` stays the way back to
   A refresh takes 4.4-4.8 ms.
 - **The board powers the strip through a relay on GPIO 18,** active high: WLED's `hw.relay`. lt_sh now switches
   it on in `leds::init`. Without it the frames were sent but the strip stayed dark.
+
+- **Superseded as the desk build by the hybrid (2026-10-28 night): see the README's "The hybrid build". Last good: `dist/lt_sh_87a5faa833_hybrid.bin`; the ddp image it replaced is `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin`.**

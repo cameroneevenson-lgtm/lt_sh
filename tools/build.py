@@ -5,6 +5,7 @@
     ... tools\\build.py --no-spike           # without the G1b benchmarks (CONFIG_PRPH_SPIKE=n)
     ... tools\\build.py --never-valid        # the deliberately broken OTA test build (never marks itself valid)
     ... tools\\build.py --ddp                # the DDP receiver (desk) build: CONFIG_PRPH_DDP=y, no show
+    ... tools\\build.py --hybrid             # ddp + the on-device show behind an arbiter and the GPIO 17 button
 
 It applies `idf_tools.py export --format key-value` to a copy of this environment (the IDF tool paths, the IDF
 python venv), then runs `idf.py build` and `idf.py merge-bin` with the venv's python. Nothing is flashed.

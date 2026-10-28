@@ -109,6 +109,34 @@ the mic (state, measured rate over 10 s, RMS and peak over 1 s, overflows), the 
 (`MIC_MEASURED`, its capture hash, a CRC-32 of the compiled tables), the LED outputs (refresh µs, errors), the
 capture, OTA state, the settings with every pin, and with the spike build the benchmarks (`bench`).
 
+
+## The hybrid build (`--hybrid`, `CONFIG_PRPH_HYBRID`)
+
+The desk build from 2026-10-28 night: the `ddp` receiver unchanged (same tasks, priorities, buffers, filters, guard,
+timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`, `hybrid_show.*`).
+
+- **One LED owner.** Mode `PC` / `IDLE_DARK` / `IDLE_SHOW`. `leds::show_as(source, grb)` (and the draw task's
+  `begin_as`/`end_tx`) transmit only for the current owner, under one mutex. PC = a non-black DDP frame within 2.5 s;
+  the tray's black keep-alives are idle (shown in PC and IDLE_DARK, dropped in IDLE_SHOW, counted in `leds.suppressed`).
+- **`idle_show`** (NVS u8) is the standing choice: while set, the show runs whenever the PC is idle, also after a power
+  cut. The GPIO 17 button (pull-up, active low, 10 ms poll, 50 ms debounce) flips it on a release under 600 ms; a longer
+  press is reserved (logged). Never on without a press. `draw_fps` (NVS, default 100) is the show's draw rate.
+- **Show tasks** (`hy_analyse` core 0, `hy_draw` core 1, priority 5) are created once and parked on an event group
+  outside IDLE_SHOW (no mic CPU: `mic::stop()` disables the I2S channel, `start()` re-enables it). The draw task renders
+  the next frame into the second grb buffer while the first is on the wire; show time rebases at each start.
+- **The picture is a PLACEHOLDER** (a minimum-level white bar following the mic) until prph_core's render is ported;
+  `/status` `hybrid.show.placeholder` says so.
+- **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
+- **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
+  button task). `/status` `hybrid`: `mode`, `idle_show`, `presses`, `last_nonblack_ms_ago`, `transitions`, `button`,
+  `show` (`fps`, `us_analysis`, `us_draw` last/avg/max since the show started).
+
+**Last good (2026-10-28 night):** `dist/lt_sh_87a5faa833_hybrid.bin` (486,080 B), flashed over `/ota`, valid after
+three restarts. PC mode measured with `fps_test` at 1/255 blue: displayed 62 / 102 / 152 / 202 fps for 60 / 100 / 150 /
+200 sent, 0-9 dropped per 10 s (the ddp build: 1-7). The image it replaced: `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin`
+(the `ddp` variant, `/ota` it to go back). Untested: the physical button, a real long press, a power cut with
+`idle_show` on (a restart with it on was tested; the cut itself was not), the show on a real core.
+
 ## Settings
 
 Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaults); NVS namespace `lt_sh`
