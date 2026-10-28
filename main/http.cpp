@@ -54,12 +54,17 @@ esp_err_t get_status(httpd_req_t* req) {
 // Test hook for the physical button, which cannot be pressed remotely: POST /button flips idle_show exactly as a
 // short press does (through the button task: arbiter + NVS); ?set=0|1 sets it. Local subnet only.
 esp_err_t post_button(httpd_req_t* req) {
-    sockaddr_in6 peer = {};
+    sockaddr_storage peer = {};
     socklen_t pl = sizeof peer;
     bool local = false;
-    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&peer), &pl) == 0 &&
-        reinterpret_cast<sockaddr*>(&peer)->sa_family == AF_INET) {
-        local = net::on_local_subnet(reinterpret_cast<sockaddr_in*>(&peer)->sin_addr.s_addr);
+    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&peer), &pl) == 0) {
+        if (peer.ss_family == AF_INET) {
+            local = net::on_local_subnet(reinterpret_cast<sockaddr_in*>(&peer)->sin_addr.s_addr);
+        } else if (peer.ss_family == AF_INET6) {  // the HTTP server's socket is dual-stack: an IPv4 peer arrives v4-mapped
+            const in6_addr& a6 = reinterpret_cast<sockaddr_in6*>(&peer)->sin6_addr;
+            const uint32_t* w = reinterpret_cast<const uint32_t*>(&a6);
+            if (w[0] == 0 && w[1] == 0 && w[2] == htonl(0xFFFF)) local = net::on_local_subnet(w[3]);
+        }
     }
     if (!local) {
         httpd_resp_set_status(req, "403 Forbidden");
