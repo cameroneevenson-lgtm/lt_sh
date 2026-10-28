@@ -11,6 +11,7 @@ namespace lt {
 
 struct Pins {
     int led[2];        // output 1 (LEDs 0..n0-1), output 2 (the next n1)
+    int relay;         // LED power relay/MOSFET, active high (WLED's hw.relay: GPIO 18 on the reference unit); -1 = none
     int mic_clk;       // PDM clock (out)
     int mic_data;      // PDM data (in)
     int eth_mdc;

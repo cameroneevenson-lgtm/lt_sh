@@ -18,6 +18,7 @@ const char* TAG = "settings";
 // The reference unit's wiring (prph_strk/docs/ESP32_PORT_PLAN.md, "Target hardware", G0 2026-10-26).
 constexpr Pins kPins = {
     .led = {16, 12},
+    .relay = 18,       // WLED cfg hw.relay {pin 18, rev false}: without it the strip has no power (2026-10-28)
     .mic_clk = 15,
     .mic_data = 32,
     .eth_mdc = 23,

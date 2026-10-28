@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "esp_log.h"
@@ -72,6 +73,13 @@ bool init() {
     for (int i = 0; i < 2; ++i) {
         g_n[i] = s.n_leds[i];
         if (g_n[i] > 0 && !make_channel(i, p.led[i])) g_ok = false;
+    }
+    if (p.relay >= 0) {  // the board switches the strip's power through this pin, as WLED's relay does: on for good
+        gpio_config_t io = {};
+        io.pin_bit_mask = 1ULL << p.relay;
+        io.mode = GPIO_MODE_OUTPUT;
+        if (gpio_config(&io) != ESP_OK || gpio_set_level(static_cast<gpio_num_t>(p.relay), 1) != ESP_OK) g_ok = false;
+        ESP_LOGI(TAG, "LED power relay on GPIO %d: on", p.relay);
     }
     ESP_LOGI(TAG, "outputs: GPIO %d x %d LEDs, GPIO %d x %d LEDs (one strip of %d)%s", p.led[0], g_n[0], p.led[1],
              g_n[1], g_n[0] + g_n[1], g_ok ? "" : " -- INIT FAILED");
