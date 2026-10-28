@@ -1,6 +1,8 @@
-// lt_sh app_main: NVS + settings, Ethernet, HTTP, the capture tap, then the show's two tasks. Every step that
-// can fail is logged and skipped; the show runs without a network and on silence without a mic.
+// lt_sh app_main: NVS + settings, Ethernet, HTTP, the capture tap, then the show's two tasks (or, in the ddp
+// build, the DDP receiver's). Every step that can fail is logged and skipped; the show runs without a network and
+// on silence without a mic.
 #include "capture.h"
+#include "ddp.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -10,6 +12,7 @@
 #include "nvs_flash.h"
 #include "ota.h"
 #include "prph_vendor.h"
+#include "sdkconfig.h"
 #include "settings.h"
 #include "show.h"
 #include "status.h"
@@ -39,8 +42,13 @@ extern "C" void app_main(void) {
     lt::heap_mark("net");
     if (!lt::http::start()) ESP_LOGE(TAG, "no HTTP server");
     lt::heap_mark("http");
+#if CONFIG_PRPH_DDP
+    // The DDP receiver in place of the show: the mic, /capture and the benchmarks stay idle.
+    if (!lt::ddp::start()) ESP_LOGE(TAG, "the DDP receiver could not start");
+#else
     lt::capture::init();
     if (!lt::show::start()) ESP_LOGE(TAG, "the show could not start");
+#endif
 
     for (;;) {  // the once-a-minute console status
         vTaskDelay(pdMS_TO_TICKS(60000));

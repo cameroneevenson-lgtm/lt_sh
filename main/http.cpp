@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "mic.h"
 #include "ota.h"
+#include "sdkconfig.h"
 #include "status.h"
 
 namespace lt::http {
@@ -25,7 +26,11 @@ esp_err_t get_root(httpd_req_t* req) {
                               "lt_sh\n"
                               "GET  /status        JSON status\n"
                               "GET  /capture?s=N   N s of raw mic samples (int16 LE, 22050 Hz, mono)\n"
-                              "POST /ota           raw app image (dist/lt_sh_<ver>.bin), then restart\n");
+                              "POST /ota           raw app image (dist/lt_sh_<ver>.bin), then restart\n"
+#if CONFIG_PRPH_DDP
+                              "UDP  4048           DDP receiver: RGB frames, shown on PUSH (/status \"ddp\")\n"
+#endif
+    );
 }
 
 esp_err_t get_status(httpd_req_t* req) {

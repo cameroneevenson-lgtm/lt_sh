@@ -5,6 +5,7 @@
 
 #include "bench.h"
 #include "capture.h"
+#include "ddp.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -19,6 +20,7 @@
 #include "ota.h"
 #include "prph_mic_curve.h"
 #include "prph_vendor.h"
+#include "sdkconfig.h"
 #include "settings.h"
 #include "show.h"
 
@@ -68,6 +70,11 @@ size_t render(char* buf, size_t cap) {
 #else
     j.kv("spike", false);
 #endif
+#if CONFIG_PRPH_DDP
+    j.kv("ddp", true);
+#else
+    j.kv("ddp", false);
+#endif
     j.kv("reset_reason", reset_reason());
     j.end_obj();
     j.kv("uptime_s", static_cast<unsigned long>(esp_timer_get_time() / 1000000));
@@ -90,7 +97,11 @@ size_t render(char* buf, size_t cap) {
     j.end_obj();
 
     net::status_json(j);
+#if CONFIG_PRPH_DDP
+    ddp::status_json(j);
+#else
     show::status_json(j);
+#endif
     mic::status_json(j);
 
     char crc[12];

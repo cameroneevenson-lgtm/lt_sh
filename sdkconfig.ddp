@@ -1,0 +1,4 @@
+# Overlay for tools/build.py --ddp: the desk build. The DDP receiver on UDP 4048 in place of the show
+# (docs/DDP_RECEIVER_PLAN.md); no benchmarks or test pattern.
+CONFIG_PRPH_DDP=y
+CONFIG_PRPH_SPIKE=n

@@ -35,6 +35,8 @@ CONFIG_ETH_RMII_CLK_INPUT=y
 CONFIG_ETH_RMII_CLK_IN_GPIO=0
 CONFIG_BT_ENABLED=n
 CONFIG_LWIP_LOCAL_HOSTNAME="lt-sh"
+# lwIP's tcpip thread on core 0 with Ethernet and HTTP; core 1 is the show's (or the DDP receiver's)
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 
 # LED output keeps refilling during flash writes (OTA): RMT ISR and encoders in IRAM
 CONFIG_RMT_ISR_IRAM_SAFE=y

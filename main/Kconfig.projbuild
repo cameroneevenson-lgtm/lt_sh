@@ -16,4 +16,13 @@ menu "lt_sh"
             esp_ota_mark_app_valid_cancel_rollback() and restarts after 20 s, so the bootloader rolls
             back to the previous slot. Send it only over POST /ota, never as the USB-C image.
 
+    config PRPH_DDP
+        bool "DDP receiver: show the PC's frames from UDP 4048 instead of running the show"
+        default n
+        help
+            The desk build (tools/build.py --ddp): no show task. Two tasks on core 1 receive DDP on UDP 4048
+            and display each complete PUSH frame (three buffers, newest wins), with a 1200 mA per-output
+            current guard and black after 2.5 s without a packet. The mic, /capture and the benchmarks stay
+            compiled but idle. /status reports "ddp". Defines PRPH_DDP=1 for the main component.
+
 endmenu

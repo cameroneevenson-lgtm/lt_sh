@@ -7,11 +7,13 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   Python reference it is checked against frame for frame, and is vendored in here by script.
 - Plan, budgets, gates and the trial/revert procedure: `prph_strk/docs/ESP32_PORT_PLAN.md`.
 - Branch `wled-reference` (and this branch's history before the first lt_sh commit): upstream WLED
-  `main` at 20e7a71 plus all tags, reference only.
+  `main` at 20e7a71 plus all tags, reference only. It lives on origin: `git fetch origin wled-reference`.
+- The desk unit runs the **`ddp` build** day to day: a DDP receiver for the PC tray's show in place of WLED
+  (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding).
 
 Status: **G1a skeleton**. Ethernet, `/status`, `/capture`, `/ota` with rollback, the two LED outputs with the
 startup sweep, the PDM reader and the G1b benchmarks build; `prph_core`'s `analyse`/`render` are still stubs.
-Nothing here has run on hardware yet (G1b).
+Nothing here has run on hardware yet (G1b). The `ddp` variant (the DDP receiver, below) builds; not yet flashed.
 
 ## Layout
 
@@ -21,9 +23,9 @@ The IDF project is the repo root.
 | --- | --- |
 | `CMakeLists.txt` | the project; pins ESP-IDF to exactly 5.5.6; app version = the lt_sh commit (+`-dirty`) |
 | `sdkconfig.defaults` | 240 MHz, both cores, -O2, rollback on, task WDT panic, Ethernet RMII clock in on GPIO 0, RMT ISR in IRAM |
-| `sdkconfig.nospike`, `sdkconfig.never_valid` | overlays for the two other build variants |
+| `sdkconfig.nospike`, `sdkconfig.never_valid`, `sdkconfig.ddp` | overlays for the other build variants |
 | `partitions.csv` | 4 MB: nvs, otadata, `ota_0` + `ota_1` of 0x1E0000 each, no factory slot |
-| `main/` | the firmware glue: `app_main`, `settings` (every pin and the NVS settings), `net`, `mic`, `capture`, `leds`, `show` (the two tasks, seqlock), `http`, `ota`, `status`, `bench` |
+| `main/` | the firmware glue: `app_main`, `settings` (every pin and the NVS settings), `net`, `mic`, `capture`, `leds`, `show` (the two tasks, seqlock), `ddp` (the DDP receiver's two tasks), `http`, `ota`, `status`, `bench` |
 | `components/prph_core/` | **vendored**, never edited here: `tools/vendor_core.py` copies it from a prph_strk commit and records it in `VENDORED_FROM.txt` / `prph_vendor.h` |
 | `tools/build.py` | the local build (no CI) |
 | `tools/vendor_core.py` | re-vendor prph_core (`--rev`, `--check`) |
@@ -36,6 +38,7 @@ From PowerShell or cmd with the system python (`idf_tools.py` refuses Git Bash):
     C:\Users\athankachan\AppData\Local\Programs\Python\Python312\python.exe tools\build.py            # G1b spike build
     ... tools\build.py --no-spike       # without benchmarks and test pattern (build_nospike/)
     ... tools\build.py --never-valid    # the OTA rollback test build (build_never_valid/)
+    ... tools\build.py --ddp            # the DDP receiver, the desk build (build_ddp/, files end _ddp)
     ... tools\build.py --clean          # from scratch
 
 It applies `idf_tools.py export --format key-value` to its child environment (IDF at
@@ -46,7 +49,8 @@ It applies `idf_tools.py export --format key-value` to its child environment (ID
 - `lt_sh_<ver>.bin`: the app alone, for `POST /ota`;
 
 then prints the app size against the 0x1E0000 slot. A clean build takes about 6 minutes, an incremental one
-under 30 s.
+under 30 s. A build dir keeps its `sdkconfig`, so a changed `sdkconfig.defaults` or overlay reaches an existing
+variant only with `--clean`.
 
 Re-vendor the core after a prph_strk change: `python tools\vendor_core.py [--rev <sha>]`, then build.
 The copy here is prph_strk `84edc4f`. Newer prph_core (from `f019e85`) does not yet configure as an IDF
@@ -66,8 +70,41 @@ A new image marks itself valid after its first drawn frame (HTTP already up); on
 rolled back by the bootloader. The `--never-valid` build is the deliberate failure for the G1b check: sent over
 `/ota` it runs 20 s, restarts without marking itself valid, and the previous build comes back.
 
+## The DDP receiver (`--ddp`)
+
+`CONFIG_PRPH_DDP` replaces the show with two tasks on core 1 (`main/ddp.cpp`); core 0 keeps Ethernet, lwIP and
+HTTP. The mic, `/capture` and the benchmarks stay compiled but idle.
+
+- `ddp_rx` (priority 6) owns the UDP socket on 4048 (`SO_RCVTIMEO` 250 ms, then a `MSG_DONTWAIT` drain). It
+  drops what WLED drops (not version 1, QUERY, REPLY, STORAGE without PUSH, destinations 246/250/251, RGBW or
+  any type other than 0x00/0x01/0x0B, a datagram shorter than its header + length), and anything from outside
+  the unit's own subnet. It copies RGB into GRB wire order at the byte offset, clamped to 3 x LED count.
+- A frame is shown only on a PUSH whose packets ran contiguously from offset 0; anything else counts as
+  `incomplete`. Before it is handed over, each output is clamped to 1200 mA (WLED's estimate,
+  `sum(r+g+b) * 55 / 765 + 1` mA per LED, scaled by `limit*255/total + 1` over 256, no recovery filter).
+- Three buffers: one transmitting, one ready, one filling. A ready frame replaced before `ddp_led` took it is
+  `dropped`. The filling buffer starts as a copy of the last published frame.
+- `ddp_led` (priority 7) runs `leds::init`, shows black, marks the image valid, then shows each ready frame.
+- No packet for 2.5 s: black (WLED would go back to its own effect). No gamma or brightness on the device.
+
+`/status` `ddp`: `port`, `running`, `leds_ready`, `active`, `source` (the last sender's IP), `source_changes`,
+`last_packet_ms_ago`, the rates over the last full second `packets_per_s`, `frames_per_s`, `displayed_fps`,
+the counters `packets`, `frames`, `displayed`, `dropped`, `incomplete`, `short`, `bad`, `clipped`, `foreign`
+(+ `foreign_source`), `seq_gaps`, `last_seq_gap` (packets missing at the last gap), `rx_errors`, `timeouts`,
+`refresh_us_last`/`refresh_us_max`, `led_errors`, and `guard` (`limit_ma`, per-output `hits`, `ma_last`,
+`ma_max`). `fw.ddp` is true. `prph_strk/tools/fps_test.py` streams a test pattern at chosen rates and reads these.
+
+**The way back to WLED is only** the 4 MB backup written over USB, then WLED 16.0.1 over its `/update`:
+
+    esptool --chip esp32 --port COM4 --baud 921600 write_flash 0x0 prph_strk\_runtime\wled_backup\flash_full_2026-10-26.bin
+
+The backup is WLED 0.15.3; restore today's settings from
+`prph_strk/_runtime/wled_backup/{cfg,presets,state}_v16_2026-10-28.json` afterwards. `/ota?force=1` with a WLED
+image is **not** a way back: the partition tables differ.
+
 `/status` carries: firmware (version, IDF, prph_core commit, reset reason), uptime, heap (now, minimum, largest
-block, and at each boot stage), Ethernet, the show (µs per analysis and per draw, late frames, bpm, mood),
+block, and at each boot stage), Ethernet, the show (µs per analysis and per draw, late frames, bpm, mood) or,
+in the `ddp` build, the receiver (above),
 the mic (state, measured rate over 10 s, RMS and peak over 1 s, overflows), the calibration curve
 (`MIC_MEASURED`, its capture hash, a CRC-32 of the compiled tables), the LED outputs (refresh µs, errors), the
 capture, OTA state, the settings with every pin, and with the spike build the benchmarks (`bench`).

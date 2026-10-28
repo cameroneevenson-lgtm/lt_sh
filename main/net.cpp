@@ -23,6 +23,7 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_link{false};
 std::atomic<bool> g_up{false};
 std::atomic<uint32_t> g_ip{0};
+std::atomic<uint32_t> g_mask{0};  // network byte order, as g_ip
 std::atomic<int> g_speed{0};     // Mbit/s while linked
 std::atomic<bool> g_full{false};
 std::atomic<uint32_t> g_link_changes{0};
@@ -65,6 +66,7 @@ void on_eth(void*, esp_event_base_t, int32_t id, void* data) {
 void on_ip(void*, esp_event_base_t, int32_t id, void* data) {
     if (id != IP_EVENT_ETH_GOT_IP) return;
     const auto* ev = static_cast<const ip_event_got_ip_t*>(data);
+    g_mask = ev->ip_info.netmask.addr;
     g_ip = ev->ip_info.ip.addr;
     g_up = true;
     ++g_dhcp_count;
@@ -136,6 +138,12 @@ bool start() {
 }
 
 bool up() { return g_up; }
+
+bool on_local_subnet(uint32_t addr) {
+    const uint32_t ip = g_ip.load(std::memory_order_relaxed);
+    const uint32_t mask = g_mask.load(std::memory_order_relaxed);
+    return g_up && ip != 0 && mask != 0 && (addr & mask) == (ip & mask);
+}
 
 void ip_str(char* out, int n) {
     esp_ip4_addr_t a;
