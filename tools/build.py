@@ -97,7 +97,10 @@ def main() -> int:
     base = [py, idf_py, "-C", str(REPO), "-B", str(bdir),
             "-D", f"SDKCONFIG={bdir / 'sdkconfig'}", "-D", f"SDKCONFIG_DEFAULTS={defaults}"]
 
-    t_build = run([*base, "build"], env)
+    # The app version (the lt_sh commit) is read when CMake configures, which an incremental build skips: an
+    # existing build dir is reconfigured first so the image and its dist/ name carry the current commit.
+    t_build = run([*base, "reconfigure"], env) if (bdir / "CMakeCache.txt").exists() else 0.0
+    t_build += run([*base, "build"], env)
     desc = json.loads((bdir / "project_description.json").read_text())
     app_bin = bdir / desc["app_bin"]
     t_merge = run([*base, "merge-bin", "-o", "merged.bin"], env)
