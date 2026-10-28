@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "arbiter.h"
 #include "bench.h"
+#include "button.h"
 #include "capture.h"
 #include "ddp.h"
 #include "esp_app_desc.h"
@@ -13,6 +15,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "heapmark.h"
+#include "hybrid_show.h"
 #include "jsonw.h"
 #include "leds.h"
 #include "mic.h"
@@ -75,6 +78,11 @@ size_t render(char* buf, size_t cap) {
 #else
     j.kv("ddp", false);
 #endif
+#if CONFIG_PRPH_HYBRID
+    j.kv("hybrid", true);
+#else
+    j.kv("hybrid", false);
+#endif
     j.kv("reset_reason", reset_reason());
     j.end_obj();
     j.kv("uptime_s", static_cast<unsigned long>(esp_timer_get_time() / 1000000));
@@ -99,6 +107,14 @@ size_t render(char* buf, size_t cap) {
     net::status_json(j);
 #if CONFIG_PRPH_DDP
     ddp::status_json(j);
+#if CONFIG_PRPH_HYBRID
+    j.obj("hybrid");
+    arbiter::status_json(j);  // mode, idle_show, last_nonblack_ms_ago, transitions
+    j.kv("presses", button::presses());
+    button::status_json(j);
+    hybrid_show::status_json(j);  // show: placeholder, fps, us_analysis, us_draw
+    j.end_obj();
+#endif
 #else
     show::status_json(j);
 #endif
@@ -131,7 +147,7 @@ size_t render(char* buf, size_t cap) {
 
 void log_line() {
     // The same document /status serves, one line, so a console log alone carries the numbers.
-    constexpr size_t kBytes = 6144;
+    constexpr size_t kBytes = 8192;
     char* buf = static_cast<char*>(heap_caps_malloc(kBytes, kInternal));
     if (buf == nullptr) return;
     render(buf, kBytes);

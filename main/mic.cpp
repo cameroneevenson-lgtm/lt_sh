@@ -85,6 +85,19 @@ void account(const int16_t* s, size_t n) {
 }  // namespace
 
 bool start() {
+    if (g_rx != nullptr) {  // the channel exists (created by an earlier start): re-enable it after stop()
+        if (g_ok) return true;
+        const esp_err_t e = i2s_channel_enable(g_rx);
+        if (e != ESP_OK) {
+            ESP_LOGE(TAG, "i2s_channel_enable: %s", esp_err_to_name(e));
+            g_state = "error";
+            return false;
+        }
+        g_ok = true;
+        g_state = "ok";
+        ESP_LOGI(TAG, "PDM RX enabled");
+        return true;
+    }
     const Pins& p = pins();
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     // WLED reads this mic with 8 x 128-frame DMA buffers. 8 x 256 here (2048 samples, 93 ms) gives the
@@ -125,6 +138,22 @@ bool start() {
     ESP_LOGI(TAG, "PDM RX on I2S0: clk GPIO %d, data GPIO %d, %lu Hz, 16-bit mono, %s slot", p.mic_clk, p.mic_data,
              static_cast<unsigned long>(kSampleRate), settings().mic_right_slot ? "right" : "left");
     return true;
+}
+
+void stop() {
+    if (g_rx == nullptr || !g_ok) return;
+    g_ok = false;
+    i2s_channel_disable(g_rx);  // keeps the channel: start() only re-enables it
+    g_state = "stopped";
+    g_level = Level{.rms_dbfs = -120.0f, .peak_dbfs = -120.0f, .max_abs = g_level.max_abs, .dc = 0.0f};
+    g_block_dbfs = -120.0f;
+    g_acc_sq = 0;
+    g_acc_sum = 0;
+    g_win_peak = 0;
+    g_win_n = 0;
+    g_rate_hz = 0.0f;
+    g_rate_t0 = 0;  // the rate window restarts with the next start
+    ESP_LOGI(TAG, "PDM RX disabled");
 }
 
 bool ok() { return g_ok; }

@@ -1,0 +1,4 @@
+# Overlay for tools/build.py --hybrid: the ddp receiver plus the on-device show (docs/HYBRID_PLAN.md).
+CONFIG_PRPH_DDP=y
+CONFIG_PRPH_HYBRID=y
+CONFIG_PRPH_SPIKE=n

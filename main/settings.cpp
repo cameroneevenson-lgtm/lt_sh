@@ -18,6 +18,7 @@ const char* TAG = "settings";
 // The reference unit's wiring (prph_strk/docs/ESP32_PORT_PLAN.md, "Target hardware", G0 2026-10-26).
 constexpr Pins kPins = {
     .led = {16, 12},
+    .button = 17,      // WLED cfg hw.btn: GPIO 17, type 2 (push, active low)
     .relay = 18,       // WLED cfg hw.relay {pin 18, rev false}: without it the strip has no power (2026-10-28)
     .mic_clk = 15,
     .mic_data = 32,
@@ -42,6 +43,8 @@ Settings make_defaults() {
     s.colour_clock = false;
     s.analysis_hz = 25;
     s.mic_right_slot = false;
+    s.idle_show = false;  // never on without a press
+    s.draw_fps = 100;
     return s;
 }
 
@@ -105,6 +108,8 @@ void settings_load() {
         get_bool(h, "col_clock", s.colour_clock);
         get_i32(h, "an_hz", 25, 50, s.analysis_hz);
         get_bool(h, "mic_right", s.mic_right_slot);
+        get_bool(h, "idle_show", s.idle_show);
+        get_i32(h, "draw_fps", 10, 200, s.draw_fps);
         nvs_close(h);
     }  // no namespace yet = all defaults
     if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 25;
@@ -116,6 +121,19 @@ void settings_load() {
     g_settings = s;
     ESP_LOGI(TAG, "%d setting(s) from NVS; LEDs %d + %d, virtual %d, %d Hz analysis, max %.0f mA", g_from_nvs,
              s.n_leds[0], s.n_leds[1], s.n_virtual, s.analysis_hz, static_cast<double>(s.max_ma));
+}
+
+bool settings_save_idle_show(bool on) {
+    g_settings.idle_show = on;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, "idle_show", on ? 1 : 0);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK) ESP_LOGE(TAG, "idle_show=%d not saved to NVS: %s", on ? 1 : 0, esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
 int n_leds_total() { return g_settings.n_leds[0] + g_settings.n_leds[1]; }
@@ -157,11 +175,14 @@ void settings_json(JsonW& j) {
     j.kv("colour_clock", s.colour_clock);
     j.kv("analysis_hz", s.analysis_hz);
     j.kv("mic_right_slot", s.mic_right_slot);
+    j.kv("idle_show", s.idle_show);
+    j.kv("draw_fps", s.draw_fps);
     j.obj("pins");
     j.arr("led");
     j.kv(nullptr, kPins.led[0]);
     j.kv(nullptr, kPins.led[1]);
     j.end_arr();
+    j.kv("button", kPins.button);
     j.kv("mic_clk", kPins.mic_clk);
     j.kv("mic_data", kPins.mic_data);
     j.kv("eth_mdc", kPins.eth_mdc);

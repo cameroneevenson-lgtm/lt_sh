@@ -7,6 +7,8 @@
 #include "driver/rmt_tx.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "jsonw.h"
 #include "settings.h"
 
@@ -29,6 +31,9 @@ rmt_channel_handle_t g_chan[2] = {nullptr, nullptr};
 rmt_encoder_handle_t g_enc[2] = {nullptr, nullptr};
 int g_n[2] = {0, 0};
 bool g_ok = false;
+std::atomic<bool> g_ready{false};
+SemaphoreHandle_t g_tx_lock = nullptr;  // the strip: held across a transmit and its wait
+std::atomic<uint32_t> g_suppressed{0};  // frames from a source that was not the current owner
 std::atomic<uint32_t> g_frames{0};
 std::atomic<uint32_t> g_errors{0};
 std::atomic<uint32_t> g_last_us{0};  // wall time of the last show(), both outputs
@@ -67,6 +72,7 @@ bool make_channel(int i, int gpio) {
 }  // namespace
 
 bool init() {
+    if (g_tx_lock == nullptr) g_tx_lock = xSemaphoreCreateMutex();
     const Pins& p = pins();
     const Settings& s = settings();
     g_ok = true;
@@ -81,13 +87,17 @@ bool init() {
         if (gpio_config(&io) != ESP_OK || gpio_set_level(static_cast<gpio_num_t>(p.relay), 1) != ESP_OK) g_ok = false;
         ESP_LOGI(TAG, "LED power relay on GPIO %d: on", p.relay);
     }
+    g_ready = true;
     ESP_LOGI(TAG, "outputs: GPIO %d x %d LEDs, GPIO %d x %d LEDs (one strip of %d)%s", p.led[0], g_n[0], p.led[1],
              g_n[1], g_n[0] + g_n[1], g_ok ? "" : " -- INIT FAILED");
     return g_ok;
 }
 
-bool show(const uint8_t* grb) {
-    const int64_t t0 = esp_timer_get_time();
+namespace {
+int64_t g_tx_t0 = 0;
+
+bool transmit(const uint8_t* grb) {
+    g_tx_t0 = esp_timer_get_time();
     rmt_transmit_config_t tx = {};
     tx.loop_count = 0;
     tx.flags.eot_level = 0;
@@ -97,15 +107,55 @@ bool show(const uint8_t* grb) {
         if (g_chan[i] == nullptr || g_n[i] == 0) continue;
         if (rmt_transmit(g_chan[i], g_enc[i], part[i], static_cast<size_t>(3 * g_n[i]), &tx) != ESP_OK) ok = false;
     }
+    return ok;
+}
+
+bool wait_done(bool ok) {
     for (int i = 0; i < 2; ++i) {
         if (g_chan[i] == nullptr || g_n[i] == 0) continue;
         if (rmt_tx_wait_all_done(g_chan[i], 50) != ESP_OK) ok = false;
     }
-    const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - t0);
+    const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - g_tx_t0);
     g_last_us = us;
     if (us > g_max_us) g_max_us = us;
     ++g_frames;
     if (!ok) ++g_errors;
+    return ok;
+}
+
+bool g_tx_ok = true;  // begin_as's transmit result, read by end_tx (the mutex holder)
+}  // namespace
+
+bool show(const uint8_t* grb) { return wait_done(transmit(grb)); }
+
+bool ready() { return g_ready.load(); }
+
+bool show_as(arbiter::Source source, const uint8_t* grb) {
+    xSemaphoreTake(g_tx_lock, portMAX_DELAY);
+    bool ok = false;
+    if (arbiter::allows(source)) {
+        ok = show(grb);
+    } else {
+        g_suppressed.fetch_add(1, std::memory_order_relaxed);
+    }
+    xSemaphoreGive(g_tx_lock);
+    return ok;
+}
+
+bool begin_as(arbiter::Source source, const uint8_t* grb) {
+    xSemaphoreTake(g_tx_lock, portMAX_DELAY);
+    if (!arbiter::allows(source)) {
+        g_suppressed.fetch_add(1, std::memory_order_relaxed);
+        xSemaphoreGive(g_tx_lock);
+        return false;
+    }
+    g_tx_ok = transmit(grb);
+    return true;
+}
+
+bool end_tx() {
+    const bool ok = wait_done(g_tx_ok);
+    xSemaphoreGive(g_tx_lock);
     return ok;
 }
 
@@ -125,6 +175,7 @@ void status_json(JsonW& j) {
     j.kv("errors", static_cast<unsigned long>(g_errors.load()));
     j.kv("refresh_us_last", static_cast<unsigned long>(g_last_us.load()));
     j.kv("refresh_us_max", static_cast<unsigned long>(g_max_us.load()));
+    j.kv("suppressed", static_cast<unsigned long>(g_suppressed.load()));
     j.end_obj();
 }
 

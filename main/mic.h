@@ -15,7 +15,11 @@ constexpr uint32_t kSampleRate = 22050;
 
 // Creates and enables the RX channel on the calling core (its interrupt lands there). false on any error;
 // the show then runs on silence and /status says "error".
+// Idempotent: after stop() it re-enables the existing channel.
 bool start();
+// Disables the RX channel (no DMA, no interrupts, no CPU) but keeps it; ok() is false until start() again.
+// Call from the same task that reads. Hybrid build: on leaving IDLE_SHOW.
+void stop();
 bool ok();
 // RMS of the latest read in dBFS (-120 when silent or stopped).
 float block_dbfs();

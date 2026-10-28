@@ -4,7 +4,10 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "button.h"
 #include "capture.h"
+#include "net.h"
+#include "lwip/sockets.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "mic.h"
@@ -18,7 +21,7 @@ namespace {
 const char* TAG = "http";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_running{false};
-constexpr size_t kStatusBytes = 6144;
+constexpr size_t kStatusBytes = 8192;
 
 esp_err_t get_root(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
@@ -27,6 +30,9 @@ esp_err_t get_root(httpd_req_t* req) {
                               "GET  /status        JSON status\n"
                               "GET  /capture?s=N   N s of raw mic samples (int16 LE, 22050 Hz, mono)\n"
                               "POST /ota           raw app image (dist/lt_sh_<ver>.bin), then restart\n"
+#if CONFIG_PRPH_HYBRID
+                              "POST /button[?set=0|1]  TEST: the same flip as a button press (idle_show), local subnet only\n"
+#endif
 #if CONFIG_PRPH_DDP
                               "UDP  4048           DDP receiver: RGB frames, shown on PUSH (/status \"ddp\")\n"
 #endif
@@ -43,6 +49,40 @@ esp_err_t get_status(httpd_req_t* req) {
     free(buf);
     return err;
 }
+
+#if CONFIG_PRPH_HYBRID
+// Test hook for the physical button, which cannot be pressed remotely: POST /button flips idle_show exactly as a
+// short press does (through the button task: arbiter + NVS); ?set=0|1 sets it. Local subnet only.
+esp_err_t post_button(httpd_req_t* req) {
+    sockaddr_in6 peer = {};
+    socklen_t pl = sizeof peer;
+    bool local = false;
+    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&peer), &pl) == 0 &&
+        reinterpret_cast<sockaddr*>(&peer)->sa_family == AF_INET) {
+        local = net::on_local_subnet(reinterpret_cast<sockaddr_in*>(&peer)->sin_addr.s_addr);
+    }
+    if (!local) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "local subnet only");
+    }
+    char query[16] = {};
+    char val[4] = {};
+    button::Cmd c = button::Cmd::Flip;
+    if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK &&
+        httpd_query_key_value(query, "set", val, sizeof val) == ESP_OK) {
+        if (val[0] == '1' && val[1] == '\0') {
+            c = button::Cmd::On;
+        } else if (val[0] == '0' && val[1] == '\0') {
+            c = button::Cmd::Off;
+        } else {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "use /button or /button?set=0|1");
+        }
+    }
+    button::inject(c);
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, "queued; read /status hybrid\n");
+}
+#endif
 
 esp_err_t get_capture(httpd_req_t* req) {
     char query[32] = {};
@@ -120,6 +160,9 @@ bool start() {
         {.uri = "/status", .method = HTTP_GET, .handler = get_status, .user_ctx = nullptr},
         {.uri = "/capture", .method = HTTP_GET, .handler = get_capture, .user_ctx = nullptr},
         {.uri = "/ota", .method = HTTP_POST, .handler = ota::handle_post, .user_ctx = nullptr},
+#if CONFIG_PRPH_HYBRID
+        {.uri = "/button", .method = HTTP_POST, .handler = post_button, .user_ctx = nullptr},
+#endif
     };
     for (const httpd_uri_t& u : uris) httpd_register_uri_handler(g_server, &u);
     g_running = true;

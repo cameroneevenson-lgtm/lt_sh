@@ -25,4 +25,14 @@ menu "lt_sh"
             current guard and black after 2.5 s without a packet. The mic, /capture and the benchmarks stay
             compiled but idle. /status reports "ddp". Defines PRPH_DDP=1 for the main component.
 
+    config PRPH_HYBRID
+        bool "Hybrid: the DDP receiver plus the on-device show, with an arbiter and a button"
+        depends on PRPH_DDP
+        default n
+        help
+            The ddp build plus the show's two tasks, parked unless the PC has been idle for 2.5 s and the
+            standing idle_show choice (NVS, flipped by the GPIO 17 button) is on. One arbiter owns the LEDs:
+            PC mode is behaviour-identical to the ddp build. /status reports "hybrid". POST /button is the
+            test hook for the button. Defines PRPH_HYBRID=1 for the main component.
+
 endmenu

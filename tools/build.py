@@ -35,6 +35,7 @@ VARIANTS = {  # name -> (build dir, extra sdkconfig defaults file)
     "nospike": ("build_nospike", "sdkconfig.nospike"),
     "never_valid": ("build_never_valid", "sdkconfig.never_valid"),
     "ddp": ("build_ddp", "sdkconfig.ddp"),
+    "hybrid": ("build_hybrid", "sdkconfig.hybrid"),
 }
 
 
@@ -78,13 +79,14 @@ def main() -> int:
     g.add_argument("--no-spike", action="store_true", help="build without CONFIG_PRPH_SPIKE (no benchmarks)")
     g.add_argument("--never-valid", action="store_true", help="the OTA rollback test build")
     g.add_argument("--ddp", action="store_true", help="the DDP receiver (desk) build, CONFIG_PRPH_DDP=y")
+    g.add_argument("--hybrid", action="store_true", help="the DDP receiver + on-device show + button, CONFIG_PRPH_HYBRID=y")
     ap.add_argument("--clean", action="store_true", help="delete the variant's build dir first")
     ap.add_argument("--idf", type=Path, default=DEFAULT_IDF, help="ESP-IDF checkout (default %(default)s)")
     a = ap.parse_args()
 
     if os.environ.get("MSYSTEM"):
         sys.exit("run this from PowerShell or cmd: idf_tools.py refuses Git Bash / MSYS (MSYSTEM is set)")
-    variant = "nospike" if a.no_spike else "never_valid" if a.never_valid else "ddp" if a.ddp else "spike"
+    variant = "nospike" if a.no_spike else "never_valid" if a.never_valid else "ddp" if a.ddp else "hybrid" if a.hybrid else "spike"
     bdir_name, extra = VARIANTS[variant]
     bdir = REPO / bdir_name
     if a.clean and bdir.exists():

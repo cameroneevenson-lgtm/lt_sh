@@ -1,12 +1,15 @@
 // lt_sh app_main: NVS + settings, Ethernet, HTTP, the capture tap, then the show's two tasks (or, in the ddp
 // build, the DDP receiver's). Every step that can fail is logged and skipped; the show runs without a network and
 // on silence without a mic.
+#include "arbiter.h"
+#include "button.h"
 #include "capture.h"
 #include "ddp.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "heapmark.h"
+#include "hybrid_show.h"
 #include "http.h"
 #include "net.h"
 #include "nvs_flash.h"
@@ -44,7 +47,15 @@ extern "C" void app_main(void) {
     lt::heap_mark("http");
 #if CONFIG_PRPH_DDP
     // The DDP receiver in place of the show: the mic, /capture and the benchmarks stay idle.
+#if CONFIG_PRPH_HYBRID
+    // Hybrid: the arbiter owns the LEDs; the on-device show's tasks (parked unless IDLE_SHOW) and the button join.
+    lt::arbiter::init(lt::settings().idle_show);
+#endif
     if (!lt::ddp::start()) ESP_LOGE(TAG, "the DDP receiver could not start");
+#if CONFIG_PRPH_HYBRID
+    if (!lt::hybrid_show::start()) ESP_LOGE(TAG, "the on-device show could not start (PC mode is unaffected)");
+    if (!lt::button::start()) ESP_LOGE(TAG, "the button task could not start");
+#endif
 #else
     lt::capture::init();
     if (!lt::show::start()) ESP_LOGE(TAG, "the show could not start");

@@ -11,6 +11,7 @@ namespace lt {
 
 struct Pins {
     int led[2];        // output 1 (LEDs 0..n0-1), output 2 (the next n1)
+    int button;        // push button, active low with the internal pull-up (WLED's hw.btn: GPIO 17 on the reference unit)
     int relay;         // LED power relay/MOSFET, active high (WLED's hw.relay: GPIO 18 on the reference unit); -1 = none
     int mic_clk;       // PDM clock (out)
     int mic_data;      // PDM data (in)
@@ -33,6 +34,8 @@ struct Settings {
     bool colour_clock;
     int analysis_hz;       // 25 or 50
     bool mic_right_slot;   // PDM slot: false = left (the IDF mono default), true = right
+    bool idle_show;        // hybrid: the standing choice - the on-device show runs whenever the PC is idle (NVS u8 idle_show)
+    int draw_fps;          // hybrid: the on-device show's draw rate (NVS draw_fps, default 100)
 };
 
 const Pins& pins();
@@ -42,6 +45,9 @@ const Settings& settings();
 void settings_load();
 // How many keys came from NVS rather than the defaults.
 int settings_from_nvs();
+
+// Persists the standing idle_show choice (NVS u8 "idle_show") and updates settings(). Called from the button task.
+bool settings_save_idle_show(bool on);
 
 int n_leds_total();
 prph::Config core_config();

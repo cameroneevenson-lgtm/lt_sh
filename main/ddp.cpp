@@ -1,5 +1,7 @@
 #include "ddp.h"
 
+#include "sdkconfig.h"
+
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -10,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
+#include "arbiter.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "heapmark.h"
@@ -89,6 +92,8 @@ std::atomic<uint8_t> g_mid{1};
 int g_back = 2;   // ddp_rx only
 int g_front = 0;  // ddp_led only
 TaskHandle_t g_led_task = nullptr;
+uint8_t* g_black = nullptr;  // an all-zero frame owned by ddp_led (hybrid: put on the strip when IDLE_DARK starts)
+std::atomic<bool> g_black_req{false};
 
 // ---- counters (written by one task each, read by /status) -------------------------------------------------
 std::atomic<bool> g_running{false};     // socket bound
@@ -99,6 +104,7 @@ std::atomic<uint32_t> g_short{0}, g_bad{0}, g_foreign{0}, g_incomplete{0}, g_cli
 std::atomic<uint32_t> g_seq_gaps{0}, g_last_seq_gap{0}, g_rx_errors{0}, g_timeouts{0};
 std::atomic<uint32_t> g_source{0}, g_source_changes{0}, g_foreign_source{0};
 std::atomic<uint32_t> g_last_rx_ms{0};
+std::atomic<uint32_t> g_suppressed{0};  // frames ddp_led took while the PC was not the strip's owner (hybrid)
 std::atomic<uint32_t> g_refresh_last{0}, g_refresh_max{0}, g_led_errors{0};
 std::atomic<uint32_t> g_guard_hits[2] = {}, g_guard_ma[2] = {}, g_guard_ma_max[2] = {};
 Rate g_rate_packets, g_rate_frames, g_rate_displayed;
@@ -179,13 +185,15 @@ void copy_rgb(const uint8_t* src, uint32_t off, uint32_t len) {
 }
 
 // Per output: WLED's estimate, and an immediate clamp to kGuardMa when over (no recovery filter).
-void current_guard(uint8_t* grb) {
+uint32_t current_guard(uint8_t* grb) {
     uint8_t* part = grb;
+    uint32_t total = 0;
     for (int o = 0; o < 2; ++o) {
         const size_t bytes = static_cast<size_t>(3 * g_n[o]);
         if (bytes == 0) continue;
         uint32_t sum = 0;
         for (size_t i = 0; i < bytes; ++i) sum += part[i];
+        total += sum;  // before the clamp: black = 0
         const uint32_t ma = sum * kGuardMaPerLed / 765 + static_cast<uint32_t>(g_n[o]);
         g_guard_ma[o].store(ma, std::memory_order_relaxed);
         bump_max(g_guard_ma_max[o], ma);
@@ -196,6 +204,7 @@ void current_guard(uint8_t* grb) {
         }
         part += bytes;
     }
+    return total;
 }
 
 void reset_stream() {
@@ -274,7 +283,12 @@ void handle(const uint8_t* p, size_t n, uint32_t from, int64_t now) {
     }
     if ((flags & kPush) != 0) {
         if (g_frame_ok) {  // only a whole frame is shown, never a partial one
-            current_guard(g_buf[g_back]);
+            const uint32_t sum = current_guard(g_buf[g_back]);
+#if CONFIG_PRPH_HYBRID
+            arbiter::note_frame(sum != 0, now);  // before publish: a non-black frame flips to PC and shows in this step
+#else
+            (void)sum;
+#endif
             g_frames.fetch_add(1, std::memory_order_relaxed);
             g_rate_frames.add(now);
             publish(true);
@@ -294,6 +308,12 @@ void check_timeout(int64_t now) {
     g_active = false;
     g_timeouts.fetch_add(1, std::memory_order_relaxed);
     ESP_LOGW(TAG, "no packet for %.1f s: black", static_cast<double>(kTimeoutUs) * 1e-6);
+}
+
+// The image is marked valid only when the LEDs are initialised AND the socket is bound AND one frame has been shown.
+// Either task may be the last to get there.
+void try_mark_valid() {
+    if (g_running.load() && g_led_ready.load()) ota::mark_valid_once();
 }
 
 int open_socket() {
@@ -326,6 +346,7 @@ void rx_task(void*) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     g_running = true;
+    try_mark_valid();
     ESP_LOGI(TAG, "listening on UDP %u, core %d; %u bytes a frame", static_cast<unsigned>(kPort), xPortGetCoreID(),
              static_cast<unsigned>(g_bytes));
     for (;;) {
@@ -342,6 +363,9 @@ void rx_task(void*) {
             g_rx_errors.fetch_add(1, std::memory_order_relaxed);
             vTaskDelay(pdMS_TO_TICKS(10));  // never spin on a failing socket
         }
+#if CONFIG_PRPH_HYBRID
+        arbiter::tick(esp_timer_get_time());  // PC mode ends 2.5 s after the last non-black frame
+#endif
         check_timeout(esp_timer_get_time());
         if (g_notify) {  // once per drain: the newest PUSH is what ddp_led takes
             g_notify = false;
@@ -355,15 +379,23 @@ void led_task(void*) {
     leds::init();  // here, so the RMT interrupts are on this core
     heap_mark("leds");
     leds::show(g_buf[g_front]);  // black straight away: all three buffers start zeroed
-    ota::mark_valid_once();      // after the first show (the HTTP server is already up: app_main order)
     g_led_ready = true;
+    try_mark_valid();            // once the socket is bound too (the HTTP server is already up: app_main order)
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
     ESP_LOGI(TAG, "LEDs ready: %d + %d, core %d", g_n[0], g_n[1], xPortGetCoreID());
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+        if (g_black_req.exchange(false)) leds::show_as(arbiter::Source::Pc, g_black);  // dark: the show has just ended
         while (take()) {
             const int64_t t0 = esp_timer_get_time();
-            if (!leds::show(g_buf[g_front])) g_led_errors.fetch_add(1, std::memory_order_relaxed);
+            if (!leds::show_as(arbiter::Source::Pc, g_buf[g_front])) {
+                if (arbiter::allows(arbiter::Source::Pc)) {
+                    g_led_errors.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    g_suppressed.fetch_add(1, std::memory_order_relaxed);  // IDLE_SHOW owns the strip
+                    continue;
+                }
+            }
             const int64_t t1 = esp_timer_get_time();
             const uint32_t us = static_cast<uint32_t>(t1 - t0);
             g_refresh_last.store(us, std::memory_order_relaxed);
@@ -374,6 +406,12 @@ void led_task(void*) {
         }
         esp_task_wdt_reset();
     }
+}
+
+// IDLE_DARK has begun (from any task): ddp_led puts a black frame on the strip.
+void request_black() {
+    g_black_req = true;
+    if (g_led_task != nullptr) xTaskNotifyGive(g_led_task);
 }
 
 unsigned long u(const std::atomic<uint32_t>& a) { return static_cast<unsigned long>(a.load(std::memory_order_relaxed)); }
@@ -391,6 +429,14 @@ bool start() {
             return false;
         }
     }
+    g_black = static_cast<uint8_t*>(heap_caps_calloc(1, g_bytes > 0 ? g_bytes : 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (g_black == nullptr) {
+        ESP_LOGE(TAG, "the black frame could not be allocated");
+        return false;
+    }
+#if CONFIG_PRPH_HYBRID
+    arbiter::set_dark_hook(request_black);
+#endif
     heap_mark("ddp");
     // ddp_led first: ddp_rx notifies it by handle.
     if (xTaskCreatePinnedToCore(led_task, "ddp_led", kLedStack, nullptr, kLedPriority, &g_led_task, kCore) != pdPASS ||
@@ -439,6 +485,7 @@ void status_json(JsonW& j) {
     j.kv("refresh_us_last", u(g_refresh_last));
     j.kv("refresh_us_max", u(g_refresh_max));
     j.kv("led_errors", u(g_led_errors));
+    j.kv("suppressed", u(g_suppressed));
     j.obj("guard");
     j.kv("limit_ma", static_cast<unsigned long>(kGuardMa));
     j.arr("hits");
