@@ -116,3 +116,12 @@ WLED. The 4 MB backup in `prph_strk/_runtime/wled_backup/` stays the way back to
    `ddp.dropped` and `leds.refresh_us_max`.
 9. **Expected:** about 200 fps clean. Past about 215 the latch gap vanishes and the strip tears; it does not
    drop frames.
+
+## Status (2026-10-28)
+
+- **Flashed and running on the desk unit.** `ccc2e31` was sent over `/ota`, which proves the OTA path, and the
+  unit marks itself valid.
+- **fps_test: displayed 62 / 102 / 152 / 202 fps for 60 / 100 / 150 / 200 sent,** with 1-7 dropped per 10 s.
+  A refresh takes 4.4-4.8 ms.
+- **The board powers the strip through a relay on GPIO 18,** active high: WLED's `hw.relay`. lt_sh now switches
+  it on in `leds::init`. Without it the frames were sent but the strip stayed dark.
