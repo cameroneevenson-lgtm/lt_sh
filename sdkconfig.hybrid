@@ -2,3 +2,12 @@
 CONFIG_PRPH_DDP=y
 CONFIG_PRPH_HYBRID=y
 CONFIG_PRPH_SPIKE=n
+# Run-time stats (esp_timer, 64-bit): /status "tasks" lists each task's core, priority and run time, so a profile can
+# read IDLE1's share of core 1. One 64-bit timer read per context switch.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+# IRAM for the show's hot code (main/linker.lf): the non-ISR FreeRTOS and heap functions run from flash instead (the
+# IRAM-safe ISR paths stay in IRAM). Saves about 14 KB of IRAM.
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y

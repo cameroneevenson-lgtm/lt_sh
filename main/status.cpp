@@ -16,6 +16,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "heapmark.h"
 #include "hybrid_show.h"
 #include "jsonw.h"
@@ -66,6 +67,33 @@ constexpr size_t kStageBytes = 1024;
 char g_stage[kStageBytes];
 StaticSemaphore_t g_stage_mutex_buf;
 SemaphoreHandle_t g_stage_mutex = xSemaphoreCreateMutexStatic(&g_stage_mutex_buf);  // static init: before any task runs
+
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+// Every task's run time since boot (esp_timer microseconds, 64-bit) with its core and priority, and the counter itself
+// (`now_us`): a core's idle share over an interval is the IDLEn delta over the now_us delta. Read under the stage mutex.
+constexpr UBaseType_t kMaxTasks = 24;
+TaskStatus_t g_tasks[kMaxTasks];
+
+void tasks_json(JsonW& j) {
+    configRUN_TIME_COUNTER_TYPE total = 0;
+    const UBaseType_t n = uxTaskGetSystemState(g_tasks, kMaxTasks, &total);
+    j.obj("tasks");
+    j.kv("now_us", static_cast<unsigned long long>(total));
+    j.kv("count", static_cast<unsigned>(uxTaskGetNumberOfTasks()));
+    j.arr("list");
+    for (UBaseType_t i = 0; i < n; ++i) {
+        j.obj();
+        j.kv("name", g_tasks[i].pcTaskName);
+        const BaseType_t core = xTaskGetCoreID(g_tasks[i].xHandle);
+        j.kv("core", static_cast<int>(core == tskNO_AFFINITY ? -1 : core));
+        j.kv("prio", static_cast<unsigned>(g_tasks[i].uxCurrentPriority));
+        j.kv("run_us", static_cast<unsigned long long>(g_tasks[i].ulRunTimeCounter));
+        j.end_obj();
+    }
+    j.end_arr();
+    j.end_obj();
+}
+#endif
 
 void build(JsonW& j) {
     const esp_app_desc_t* d = esp_app_get_description();
@@ -145,6 +173,9 @@ void build(JsonW& j) {
     ota::status_json(j);
     settings_json(j);
     bench::status_json(j);
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    tasks_json(j);
+#endif
     j.end_obj();
 
 }

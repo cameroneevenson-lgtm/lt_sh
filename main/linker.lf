@@ -1,7 +1,7 @@
-# Hot prph_core code in IRAM instead of the flash cache (W5 step 2). Same bits, only where they are linked: the analysis
+# Hot code in IRAM instead of the flash cache (W5 step 2, then step A). Same bits, only where they are linked: the analysis
 # (core 0) and the draw (core 1) no longer fight over the one flash cache for these objects' instructions.
-# Hottest first (per-stage /status timings); core.o (11 KB: feed, gate, the analyse sequence) does not fit with 8 KB spare.
-# Constants and rodata stay in flash. Check: build_hybrid/lt_sh.map, symbols under .iram0.text from libprph_core.a.
+# prph_core, hottest first (per-stage /status timings), then the draw-side interpolator and core.o (feed, gate FFT, the
+# analyse sequence, render). Constants and rodata stay in flash. Check: build_hybrid/lt_sh.map, symbols under .iram0.text.
 [mapping:prph_core_hot]
 archive: libprph_core.a
 entries:
@@ -15,3 +15,35 @@ entries:
     output (noflash_text)
     onset (noflash_text)
     crash_contrast (noflash_text)
+    interpolator (noflash_text)
+    core (noflash_text)
+
+# newlib libm's float entry points the per-pixel and per-bin loops call (expf and sinf about a thousand times a frame each
+# from effects.cpp's shadows and Gaussians; powf, logf, sqrtf per band or bin), with expf's scaling helper, sinf's argument
+# reduction and the error path they reference.
+# The double versions (e_pow, e_exp, k_rem_pio2: wide_hits' doubles) stay in flash: 8 KB.
+[mapping:libm_hot]
+archive: libm.a
+entries:
+    libm_a-wf_exp (noflash_text)
+    libm_a-ef_exp (noflash_text)
+    libm_a-sf_scalbn (noflash_text)
+    libm_a-math_errf (noflash_text)
+    libm_a-wf_pow (noflash_text)
+    libm_a-ef_pow (noflash_text)
+    libm_a-wf_log (noflash_text)
+    libm_a-ef_log (noflash_text)
+    libm_a-wf_sqrt (noflash_text)
+    libm_a-sf_floor (noflash_text)
+    libm_a-sf_sin (noflash_text)
+    libm_a-sf_cos (noflash_text)
+    libm_a-kf_sin (noflash_text)
+    libm_a-kf_cos (noflash_text)
+    libm_a-ef_rem_pio2 (noflash_text)
+
+# The ESP32 has no float divide instruction: every x / y the per-pixel loops cannot fold is a call to libgcc's __divsf3
+# (shadows(): three a frame per pixel). The ROM has the double routines, not this one.
+[mapping:libgcc_hot]
+archive: libgcc.a
+entries:
+    _divsf3 (noflash_text)
