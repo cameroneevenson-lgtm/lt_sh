@@ -12,8 +12,7 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `5e9fed5` + the shared FFT
-twiddles). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `e26c452`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
 ## Layout
@@ -153,8 +152,11 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
 **Last good (2026-10-29): `dist/lt_sh_af2f024a83_hybrid.bin`** (604,432 B, prph_core `e26c452`: `kMaxLeds` 360, per-stage
-timing), flashed over `/ota`, valid on every boot; the on-device show has NOT been run on it yet (the profiling run is next).
-It adds `/status` `hybrid.show.stages_us` (per Core stage: last, 1 s avg, max since IDLE_SHOW or `POST /profile/reset`;
+timing), flashed over `/ota`, valid on every boot. Profiled 2026-10-29, 10 min with sound in the room (gate open
+throughout), 100 fps, brightness 0.35: analysis 16.5 ms avg / 41.7 ms max (of 20 ms), with no single stage owning the
+max (every stage's max is 1-8 ms, analyse total = sum of stages, so the time is lost inside stages: preemption or cache);
+draw 7.4 ms avg / 16.1 ms max (of 10 ms), 19,023 late, 1,246 skipped, 609 queue drops, in bursts; mic 0 overflows,
+0 short reads; heap 22.0 KB free with the show on, **minimum 8,008 B**, largest 20,480. It adds `/status` `hybrid.show.stages_us` (per Core stage: last, 1 s avg, max since IDLE_SHOW or `POST /profile/reset`;
 `feed_sum`/`analyse_sum` beside the spans' own `feed total`/`analyse total`). Boot heap free 154,808 (largest 110,592);
 after boot 27,248 free (largest 25,600), 10 KB less than below: Core and Buffers grew. Previous image kept as
 `dist/known_good/lt_sh_cb8e093c15_hybrid_RUNNING_BEFORE_PROFILE.bin`.
