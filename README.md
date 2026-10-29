@@ -151,11 +151,24 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-28 night):** `dist/lt_sh_87a5faa833_hybrid.bin` (486,080 B), flashed over `/ota`, valid after
-three restarts. PC mode measured with `fps_test` at 1/255 blue: displayed 62 / 102 / 152 / 202 fps for 60 / 100 / 150 /
-200 sent, 0-9 dropped per 10 s (the ddp build: 1-7). The image it replaced: `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin`
-(the `ddp` variant, `/ota` it to go back). Untested: the physical button, a real long press, a power cut with
-`idle_show` on (a restart with it on was tested; the cut itself was not), the show on a real core.
+**Last good (2026-10-28 late night): `dist/lt_sh_cb8e093c15_hybrid.bin`** (595,936 B, prph_core `249e67c`), flashed
+over `/ota`, valid on every boot. Measured on the unit:
+- RAM: boot heap free 156,376 B (largest 110,592); after boot 37,368 free (largest 34,816); with the show running
+  32,208 free, minimum 25,828, largest 31,744. Static DRAM 150,768 of 180,736 B.
+- Show at 100 fps, brightness 0.004 (lights effectively off), quiet room, 90 s: analysis 10.6 ms avg / 34.2 ms max
+  (of 20 ms), draw 5.5 ms avg / 13.1 ms max (of 10 ms, overlapped with the 4.4 ms transmit), 101 fps, 5 late,
+  3 skipped, 6 held, 0 queue drops, 0 stalls. Stack never used: `hy_analyse` 3,436 of 9,216, `hy_draw` 2,776 of 7,168.
+  `draw_fps` 100 in NVS: 200 needs the draw under 4 ms. `leds.refresh_us_max` now includes the render the draw task
+  overlaps with its transmit (13 ms), not the wire time alone.
+- Silence gate in the quiet room: closed, `gate_db` -4.6 .. -15.3 dB (opens at +6); `gate_opens` 1 per run (the mic's
+  start-up transient, `max_abs` 32768).
+- PC mode with `fps_test` at 200 fps, 1/255 blue: displayed 196-200, 0 and 5 dropped per 10 s.
+- The image it replaced: `dist/known_good/lt_sh_87a5faa833_hybrid_RUNNING_BEFORE_SHOW.bin` (the placeholder hybrid;
+  `/ota` it to go back); before that `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin` (the `ddp` variant).
+- Left with `idle_show` 0 (IDLE_DARK), `bright` 0.35, `draw_fps` 100 in NVS. Untested: the physical button, a real long
+  press, a power cut with `idle_show` on, the look itself (only the numbers were read, at minimum brightness, with no
+  music: a quiet room keeps the gate closed, so the draw cost under real music is not measured), an all-night run (the
+  clock's drift handling, the show-time rebases).
 
 ## Settings
 

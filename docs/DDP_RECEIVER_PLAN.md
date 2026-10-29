@@ -126,4 +126,4 @@ WLED. The 4 MB backup in `prph_strk/_runtime/wled_backup/` stays the way back to
 - **The board powers the strip through a relay on GPIO 18,** active high: WLED's `hw.relay`. lt_sh now switches
   it on in `leds::init`. Without it the frames were sent but the strip stayed dark.
 
-- **Superseded as the desk build by the hybrid (2026-10-28 night): see the README's "The hybrid build". Last good: `dist/lt_sh_87a5faa833_hybrid.bin`; the ddp image it replaced is `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin`.**
+- **Superseded as the desk build by the hybrid (2026-10-28 night): see the README's "The hybrid build". Last good: `dist/lt_sh_cb8e093c15_hybrid.bin` (the real show); before it `dist/known_good/lt_sh_87a5faa833_hybrid_RUNNING_BEFORE_SHOW.bin` (the placeholder hybrid), and the ddp image `dist/known_good/lt_sh_ccc2e318c0_ddp_RUNNING_BEFORE_HYBRID.bin`.**
