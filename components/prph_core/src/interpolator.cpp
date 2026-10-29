@@ -18,7 +18,12 @@ float lerp_turn(float prev, float cur, float u) {
     return floored_mod(cur + apart * (1.0f - u), 1.0f);
 }
 
-constexpr float kUSnap = 1e-6f;  // times are floats: a draw this close to the latest analysis is the latest itself
+// Times are floats: a draw this close to the latest analysis is the latest itself. interpolator.U_SNAP (1e-6) is the
+// float64 clock's; a float32 show time under 512 s carries up to 3.05e-5 s of grain in `since`, 1.5e-3 of u at 50 Hz
+// analysis (7.6e-4 at 25), so the draw on the next analysis's time could lerp at u = 0.9985 instead of holding. The draws
+// fall on u = j / draws_per_analysis (at most 0.75 below 1 at 200 fps), so this snap holds exactly where float64 does.
+// tools/esp_profile.py's float32 reference snaps the same (F32_U_SNAP).
+constexpr float kUSnap = 4e-3f;
 constexpr float kPhaseHold = 1.0f - 0x1p-24f;  // interpolator.PHASE_HOLD: the run-on phase stops just short of the beat
 
 }  // namespace

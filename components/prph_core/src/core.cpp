@@ -120,6 +120,7 @@ void Core::restart() {
     b.effects.draw_fps = cfg_.draw_fps;
     b.effects.inertia = cfg_.inertia;
     b.effects.interlace = cfg_.inertia;
+    b.effects.glow_colour = cfg_.melody_glow_colour;
     b.dither.reset();
     renew(b.limiter);
     b.limiter.max_ma = cfg_.max_ma;
@@ -129,9 +130,20 @@ void Core::restart() {
 }
 
 // The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the wide hits step as they come.
-void Core::forward(const float* x, size_t n) {
+// With a clock, `acc` (feed's four stage sums) takes each analyser's time and `t` is the last clock reading.
+void Core::forward(const float* x, size_t n, int64_t* acc, int64_t& t) {
     analyzer_.feed(x, n);
+    if (acc != nullptr) {
+        const int64_t now = clock_();
+        acc[kStFeedAnalyzer] += now - t;
+        t = now;
+    }
     pitch_.feed(x, n);
+    if (acc != nullptr) {
+        const int64_t now = clock_();
+        acc[kStFeedPitch] += now - t;
+        t = now;
+    }
     if (cfg_.wide_hits) {
         WideHit hit;
         const WideScratch scratch{buf_->frame, buf_->fft_out, buf_->fft_out};
@@ -140,11 +152,32 @@ void Core::forward(const float* x, size_t n) {
             wide_hit_ = hit;
             wide_found_ = true;
         }
+        if (acc != nullptr) {
+            const int64_t now = clock_();
+            acc[kStFeedWide] += now - t;
+            t = now;
+        }
     }
+}
+
+// One timed stage: the clock's microseconds since `since` go into the stage's numbers; returns the new reading.
+int64_t Core::lap(Stage s, int64_t since) {
+    const int64_t now = clock_();
+    StageTime& st = profile_.stage[s];
+    const int64_t d = now - since;
+    st.last = d;
+    if (d > st.max) st.max = d;
+    st.sum += d;
+    ++st.count;
+    return now;
 }
 
 void Core::feed(const float* samples, size_t n) {
     if (buf_ == nullptr) return;
+    const int64_t start = clock_ != nullptr ? clock_() : 0;
+    int64_t t = clock_ != nullptr ? clock_() : 0;
+    int64_t acc[4] = {0, 0, 0, 0};
+    int64_t* const timed = clock_ != nullptr ? acc : nullptr;
     float block[kFeedChunk];
     while (n > 0) {
         const size_t take = n < static_cast<size_t>(kFeedChunk) ? n : static_cast<size_t>(kFeedChunk);
@@ -156,9 +189,25 @@ void Core::feed(const float* samples, size_t n) {
         }
         const bool silent = cfg_.silence_gate && !gate_open_;
         for (size_t i = 0; i < take; ++i) block[i] = silent ? 0.0f : samples[i] * cfg_.gain;
-        forward(block, take);
+        if (timed != nullptr) {
+            const int64_t now = clock_();
+            acc[kStFeedCopy] += now - t;
+            t = now;
+        }
+        forward(block, take, timed, t);
         samples += take;
         n -= take;
+    }
+    if (timed != nullptr) {  // one record per call: the call's sum in each stage
+        for (int s = 0; s < 4; ++s) {
+            if (s == kStFeedWide && !cfg_.wide_hits) continue;
+            StageTime& st = profile_.stage[s];
+            st.last = acc[s];
+            if (acc[s] > st.max) st.max = acc[s];
+            st.sum += acc[s];
+            ++st.count;
+        }
+        lap(kStFeedTotal, start);
     }
 }
 
@@ -199,42 +248,58 @@ void Core::analyse(Features& out) {
     if (buf_ == nullptr) return;
     const float dt = dt_;
     const double dt_d = 1.0 / static_cast<double>(cfg_.analysis_hz);  // the Python's dt, for the float64 clocks
+    const bool timed = clock_ != nullptr;
+    const int64_t start = timed ? clock_() : 0;
+    int64_t lt = timed ? clock_() : 0;
     if (onsets_.now() >= 2.0f * kRebaseS) rebase_analysis_clock();
     if (cfg_.silence_gate) gate_measure();
+    if (timed) lt = lap(kStGate, lt);
 
     // WledShow._steps / EspShow.analyse: the Analyzer, then Listener.step on its spectrum
     const AnalyzerScratch scratch{buf_->fft_out, buf_->fft_out, buf_->fft_out};  // in place
     analyzer_.step(dt, scratch);
     const float* spectrum = analyzer_.spectrum();
     const float rms_db = analyzer_.rms_db();
+    if (timed) lt = lap(kStAnalyzer, lt);
 
     const float onset = onsets_.step(spectrum, dt_d);
+    if (timed) lt = lap(kStOnsets, lt);
     TimbreFrame& tf = timbre_out_;
     timbre_.step(spectrum, dt, tf);
+    if (timed) lt = lap(kStTimbre, lt);
     const bool heard = onset > 0.0f;
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
     // TempoTracker.step's BarTracker, after the loop clock: reset while the tempo is unknown
     if (tempo_.bpm() <= 0.0f) bars_.reset();
     bars_.step(tempo_.phase(), onset, tempo_.lock());
+    if (timed) lt = lap(kStTempo, lt);
     ticks_.step(spectrum, dt_d);
+    if (timed) lt = lap(kStTicks, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
     static const float kNoChroma[12] = {};
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
+    if (timed) lt = lap(kStHarmony, lt);
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
     float strongest = 0.0f;                             // max((s for _, s in ticks), default=0.0)
     for (int i = 0; i < ticks_.n_ticks(); ++i)
         if (i == 0 || ticks_.tick_strength(i) > strongest) strongest = ticks_.tick_strength(i);
     const float mood = mood_.step(rms_db, onset, tempo_.bpm(), tempo_.confidence(), dt_d, strongest, entrance_.level,
                                   tf.perc_share, ticks_.breadth());
+    if (timed) lt = lap(kStEntranceMood, lt);
     const float crash = crash_.step(spectrum, dt);
+    if (timed) lt = lap(kStCrash, lt);
 
     // the bass walk and the melody on the shared 2048-point pitch spectrum; the wide hits stepped as the samples came
     const PitchScratch pscratch{buf_->fft_out, buf_->fft_out, buf_->fft_out};  // in place
     pitch_.step(pscratch);
+    if (timed) lt = lap(kStPitch, lt);
     const float walk = walk_.step(pitch_, dt);
+    if (timed) lt = lap(kStWalk, lt);
     const Lead lead = melody_.step(pitch_, dt);
+    if (timed) lt = lap(kStMelody, lt);
     contrast_.step(spectrum, rms_db, dt);
+    if (timed) lt = lap(kStContrast, lt);
 
     // the show time of this analysis: k0 / draw_fps (k0 = its first draw) = analyses / analysis_hz, the same double
     double t = static_cast<double>(analyses_) / static_cast<double>(cfg_.analysis_hz);
@@ -325,6 +390,18 @@ void Core::analyse(Features& out) {
     p.walk_note = walk_.note();
     p.walk_pitch = walk_.pitch();
     p.walk_steps = walk_.steps();
+    if (timed) {
+        lap(kStFeatures, lt);
+        lap(kStAnalyseTotal, start);
+    }
+}
+
+const char* Core::stage_name(int stage) {
+    static const char* const kNames[kStageCount] = {
+        "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
+        "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "walk",
+        "melody",        "contrast",   "features",  "analyse total"};
+    return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 
 void Core::push(const Features& f) {

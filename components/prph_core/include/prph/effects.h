@@ -20,6 +20,7 @@ namespace prph::effects {
 constexpr int kMaxPixels = 288;     // the most pixels render() draws (2 x 144 virtual, or every LED of a 288-LED strip)
 constexpr int kQueueMax = prph::wled_effects::WIDE_QUEUE_MAX;  // sparks waiting for their frame; past this the oldest drop
 constexpr int kMaxKernel = 2 * 24 + 1;  // the widest blur kernel: ceil(3 * 0.027 * (288 - 1)) = 24 taps each side
+constexpr int kMaxGlowKernel = 2 * 52 + 1;  // the coloured glow's: sigma 0.06 * 288 px, ceil(3 * 17.28) = 52 taps each side
 
 // A distance in waves that grows without bound (the shadows' flow), kept as whole waves plus a fraction in [0, 1) so
 // float precision does not erode as a song goes on. Everything drawn from it is periodic in the wave (the shadows),
@@ -30,8 +31,9 @@ struct Wave {
     void add(float d);
 };
 
-// One queued spark (wled_effects.Spark): due at show time t_due (a double, as the Python's: the due test is exact to 1e-6 s
-// whatever the show time), a Gaussian of `sigma` and `amount` at `x`. A glint is lit for one draw frame and never stored.
+// One queued spark (wled_effects.Spark): due at show time t_due (a double, stored on the draw the Python's float64 clock
+// lands it on, so the float32 show time's grain cannot move it: effects.cpp on_draw), a Gaussian of `sigma` and `amount`
+// at `x`. A glint is lit for one draw frame and never stored.
 struct Spark {
     double t_due = 0.0;
     float x = 0.0f, amount = 0.0f, sigma = 0.0f;
@@ -84,7 +86,8 @@ struct EffectState {
     float rainbow_pace = 0.0f;
     float rainbow_push = 0.0f;
     // The Python holds `freeze_until = t + FREEZE_S` and tests `t < freeze_until`; here the start is kept and the test is
-    // `t - start < FREEZE_S`: the same decision, exact in float32 where a rounded sum would flip it by an ulp.
+    // `t - start < FREEZE_S - kTimeEdgeS` (exact in float32, where a rounded sum would flip it by an ulp; the edge falls on
+    // a draw, and kTimeEdgeS gives the exact answer there rather than the grain's: effects.cpp).
     bool freezing = false;
     float freeze_from = 0.0f;
     float pending_snap = 0.0f;
@@ -108,6 +111,16 @@ struct EffectState {
     float melody_glow[kMaxPixels] = {};
     bool have_glow_x = false;
     float glow_x = 0.0f;
+    // The coloured melody glow ([wled] melody_glow_colour, set by Core::restart; off: the white glow): each pixel of the
+    // trail keeps the colour it was lit in, the bend's eased speed (glow_vel, cents/s) turns the hue, glow_motion brightens it.
+    bool glow_colour = false;
+    bool have_glow_rgb = false;
+    float glow_rgb[kMaxPixels * 3] = {};
+    float glow_vel = 0.0f;
+    float glow_lean = 0.0f;
+    float glow_motion = 0.0f;
+    bool have_glow_bend = false;
+    float glow_bend = 0.0f;
 
     // The spark queue (time-keyed, oldest first), the scatter's hash count, the swarm's last phase and bpm.
     int pending_n = 0;
@@ -130,9 +143,12 @@ struct EffectState {
     float rainbow_in = 0.0f;
 
     // Scratch the frame needs and does not keep (here so render() never allocates).
-    int kernel_n = 0;                // the pixel count the blur kernels were built for (0: not yet)
+    float kernel_step = 0.0f;        // the pixel step the blur kernels were built for (it follows n and mirror; 0: not yet)
     int kernel_r[2] = {0, 0};
     float kernel[2][kMaxKernel] = {};
+    int glow_kernel_n = 0;            // the pixel count the coloured glow's kernel was built for (0: not yet)
+    int glow_kernel_r = 0;
+    float glow_kernel[kMaxGlowKernel] = {};
     float x[kMaxPixels] = {};
     float glow_out[kMaxPixels] = {};  // inertia: the glow as drawn (the stored one is never clipped, and glints are not in it)
     float ring[kMaxPixels] = {};

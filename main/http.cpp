@@ -6,6 +6,7 @@
 
 #include "button.h"
 #include "capture.h"
+#include "hybrid_show.h"
 #include "net.h"
 #include "lwip/sockets.h"
 #include "esp_http_server.h"
@@ -24,7 +25,7 @@ namespace {
 const char* TAG = "http";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_running{false};
-constexpr size_t kStatusBytes = 6144;  // the document is ~3.5 KB (2026-10-28)
+constexpr size_t kStatusBytes = 8192;  // the document is ~3.5 KB (2026-10-28) + ~2 KB of stage timings
 
 esp_err_t get_root(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
@@ -35,6 +36,7 @@ esp_err_t get_root(httpd_req_t* req) {
                               "POST /ota           raw app image (dist/lt_sh_<ver>.bin), then restart\n"
 #if CONFIG_PRPH_HYBRID
                               "POST /button[?set=0|1]  TEST: the same flip as a button press (idle_show), local subnet only\n"
+                              "POST /profile/reset  zero the per-stage max/means in /status show.stages_us, local subnet only\n"
 #endif
 #if CONFIG_PRPH_DDP
                               "UDP  4048           DDP receiver: RGB frames, shown on PUSH (/status \"ddp\")\n"
@@ -150,6 +152,18 @@ esp_err_t post_button(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_sendstr(req, "queued; read /status hybrid\n");
 }
+
+// POST /profile/reset: zero the max and means of /status show.stages_us (the analysis task does it after its next
+// analysis). Local subnet only.
+esp_err_t post_profile_reset(httpd_req_t* req) {
+    if (!peer_is_local(req)) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "local subnet only");
+    }
+    hybrid_show::profile_reset();
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, "queued; read /status show.stages_us\n");
+}
 #endif
 
 esp_err_t get_capture(httpd_req_t* req) {
@@ -230,6 +244,7 @@ bool start() {
         {.uri = "/ota", .method = HTTP_POST, .handler = ota::handle_post, .user_ctx = nullptr},
 #if CONFIG_PRPH_HYBRID
         {.uri = "/button", .method = HTTP_POST, .handler = post_button, .user_ctx = nullptr},
+        {.uri = "/profile/reset", .method = HTTP_POST, .handler = post_profile_reset, .user_ctx = nullptr},
         {.uri = "/settings", .method = HTTP_POST, .handler = post_settings, .user_ctx = nullptr},
 #endif
     };

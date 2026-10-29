@@ -20,6 +20,8 @@ namespace hybrid_show {
 // receiver still runs).
 bool start();
 void status_json(JsonW& j);
+// Ask the analysis task to zero the per-stage max and means (POST /profile/reset), after its next analysis.
+void profile_reset();
 
 }  // namespace hybrid_show
 }  // namespace lt

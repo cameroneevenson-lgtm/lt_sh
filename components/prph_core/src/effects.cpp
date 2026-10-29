@@ -59,6 +59,13 @@ inline float smoothstep(float x) {
 
 inline float ramp(float x, float lo, float hi) { return pymin(1.0f, pymax(0.0f, (x - lo) / (hi - lo))); }
 
+// The show-time edges render() tests on float32 times (the freeze's FREEZE_S since the drop, the solo's SOLO_AFTER_S held)
+// fall exactly on a draw at every draw rate but 25 fps, where the float64 clock decides them by its own ulps (mostly the
+// exact answer) and a float32 one by its grain (3.05e-5 s in [256, 480) s, plus the solo's summed dt): at random. This much
+// earlier, they give the exact answer every time, as tools/esp_profile.py's float32 reference does (f32_time_edges). Far
+// under any draw period, and over the grain of a show time under 512 s.
+constexpr float kTimeEdgeS = 5e-5f;
+
 // np.interp(x, BAND_CENTRES, fp): clamped at both ends, linear between.
 inline float interp3(float x, const float* fp) {
     const float* xp = W::BAND_CENTRES;
@@ -163,7 +170,7 @@ void ease_offsets(const Features& f, float dt, EffectState& s) {
 float update_solo(const Features& f, float dt, EffectState& s) {
     const float need = (s.solo > 0.5f) ? W::SOLO_HOLD_LIFT : W::SOLO_MIN_LIFT;
     s.solo_held = (f.lift[1] >= need && f.lift[0] < W::SOLO_BASS_MAX) ? s.solo_held + dt : 0.0f;
-    const float target = (s.solo_held >= W::SOLO_AFTER_S) ? 1.0f : 0.0f;
+    const float target = (s.solo_held >= W::SOLO_AFTER_S - kTimeEdgeS) ? 1.0f : 0.0f;
     const float tau = (target > s.solo) ? W::SOLO_RISE_S : W::SOLO_FALL_S;
     s.solo += (dt > 0.0f) ? (target - s.solo) * ease(dt, tau) : 0.0f;
     return s.solo;
@@ -216,7 +223,7 @@ void move_shadows(const Features& f, float m, float dt, EffectState& s) {
     s.chase_speed += (speed - s.chase_speed) * ease(dt, W::CHASE_SPEED_TAU_S);
     if (f.entrance >= 0.99f && 0.99f > s.last_entrance) s.snaps_left = W::ENTRANCE_SNAPS;
     s.last_entrance = f.entrance;
-    const bool frozen = s.freezing && (f.t - s.freeze_from) < W::FREEZE_S;
+    const bool frozen = s.freezing && (f.t - s.freeze_from) < W::FREEZE_S - kTimeEdgeS;
     if (f.hit >= 0.99f && 0.99f > s.last_hit) {
         s.freezing = true;
         s.freeze_from = f.t;
@@ -233,7 +240,7 @@ void move_shadows(const Features& f, float m, float dt, EffectState& s) {
     const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_YIELD_FROM, W::MELODY_YIELD_FULL));
     const float give = 1.0f - (f.melody_pin ? W::MELODY_PIN_YIELD : W::MELODY_YIELD) * lead;  // 1 exactly without a lead
     s.flow_give = give;
-    const bool released = !(s.freezing && (f.t - s.freeze_from) < W::FREEZE_S);
+    const bool released = !(s.freezing && (f.t - s.freeze_from) < W::FREEZE_S - kTimeEdgeS);
     if (released) {
         s.chase_travel += s.pending_snap + s.chase_speed * dt;
         s.shadow_flow.add(s.flow_dir * (s.pending_snap + give * flowing * s.chase_speed * dt));
@@ -468,12 +475,25 @@ void partial_turns(const Features& f, int np, int* order) {
     }
 }
 
-void enqueue(EffectState& s, double t_due, float x, float amount, float sigma, bool glint) {
+// A spark queued at the draw at show time `now` for `t_due`, stored on the draw the Python's float64 show clock lands it
+// on: the first draw j (now + j / draw_fps) with t_due <= its time + half a frame + SPARK_DUE_EPS_S. The Python's draw times
+// are k / draw_fps in float64, so its test is exact to 1e-6 s; here Features.t is a float32, whose grain (3.05e-5 s in
+// [256, 480) after the show rebase) is 30 x SPARK_DUE_EPS_S, and a glint on a half-frame edge (the 25 ms one at 100 fps,
+// four of a 9-glint burst at 200) would land a frame late at random if t_due were compared with the float draw times
+// as it is. On the grid, take_due's test has half a frame of margin either side. Every offset the show schedules is either
+// exactly on a half-frame edge or 1.2e-4 s or more from one at 25-200 fps, so the decision is the Python's.
+double on_draw(const EffectState& s, double now, double t_due) {
+    const double fps = static_cast<double>(s.draw_fps);
+    const double j = std::ceil((t_due - now - dbl(W::SPARK_DUE_EPS_S)) * fps - 0.5);
+    return now + (j > 0.0 ? j : 0.0) / fps;
+}
+
+void enqueue(EffectState& s, double now, double t_due, float x, float amount, float sigma, bool glint) {
     if (s.pending_n == kQueueMax) {  // past WIDE_QUEUE_MAX the oldest are dropped
         for (int i = 1; i < kQueueMax; ++i) s.pending[i - 1] = s.pending[i];
         --s.pending_n;
     }
-    s.pending[s.pending_n++] = Spark{t_due, x, amount, sigma, glint};
+    s.pending[s.pending_n++] = Spark{on_draw(s, now, t_due), x, amount, sigma, glint};
 }
 
 // A wide hit's interlaced sparks in show time (the module's WIDE_BURST_* comment): the centre now, the burst's glints
@@ -513,7 +533,7 @@ void schedule_interlaced(const Features& f, EffectState& s, int count, float lev
         }
         sp[b + 1] = v;
     }
-    for (int i = 0; i < ns; ++i) enqueue(s, sp[i].t_due, sp[i].x, sp[i].amount, sp[i].sigma, sp[i].glint);
+    for (int i = 0; i < ns; ++i) enqueue(s, now, sp[i].t_due, sp[i].x, sp[i].amount, sp[i].sigma, sp[i].glint);
 }
 
 // A wide hit this frame: its sparks queued in show time, as the three-frame constellation or, with interlace, the
@@ -532,16 +552,16 @@ void schedule_wide(const Features& f, EffectState& s) {
         return;
     }
     const double now = dbl(f.t), one = on_grid(f, s, 1.0), two = on_grid(f, s, 2.0);
-    enqueue(s, now, cx, W::WIDE_GAIN * level, W::WIDE_SIGMA, false);
+    enqueue(s, now, now, cx, W::WIDE_GAIN * level, W::WIDE_SIGMA, false);
     for (int i = 0; i < np; ++i) {
-        enqueue(s, (i == 0) ? now : one, f.wide_at[1 + i][0], W::WIDE_GAIN * f.wide_at[1 + i][1] * scale, W::TICK_SIGMA, false);
+        enqueue(s, now, (i == 0) ? now : one, f.wide_at[1 + i][0], W::WIDE_GAIN * f.wide_at[1 + i][1] * scale, W::TICK_SIGMA, false);
     }
     for (int k = 0; k < W::WIDE_FILLERS + W::WIDE_FILLERS / 2; ++k) {
         const bool late = k >= W::WIDE_FILLERS;
         const float amount = W::WIDE_FILLER_AMOUNT * level * (late ? 0.5f : 1.0f);
         const int a = k % (np + 1);
         const float anchor = (a == 0) ? cx : f.wide_at[a][0];
-        enqueue(s, late ? two : one, scatter(anchor, count, k, W::WIDE_SCATTER, true, cx), amount, W::TICK_SIGMA, false);
+        enqueue(s, now, late ? two : one, scatter(anchor, count, k, W::WIDE_SCATTER, true, cx), amount, W::TICK_SIGMA, false);
     }
 }
 
@@ -564,7 +584,7 @@ void schedule_swarm(const Features& f, EffectState& s) {
     }
     const float at = W::BAND_CENTRES[loudest];
     for (int k = 0; k < W::SWARM_N; ++k) {
-        enqueue(s, on_grid(f, s, 3.0 * k / W::SWARM_N), scatter(at, s.bursts, k, W::SWARM_SCATTER), W::SWARM_AMOUNT, W::TICK_SIGMA,
+        enqueue(s, dbl(f.t), on_grid(f, s, 3.0 * k / W::SWARM_N), scatter(at, s.bursts, k, W::SWARM_SCATTER), W::SWARM_AMOUNT, W::TICK_SIGMA,
                 false);
     }
 }
@@ -735,10 +755,10 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
     if (!any) return;
     const float step = (n > 1) ? std::fabs(x[1] - x[0]) : 1.0f;
     const float denom = pymax(step, 1e-9f);
-    if (s.kernel_n != n) {
+    if (s.kernel_step != denom) {  // the kernels depend on the pixel step (n and mirror), so they are cached on it
         make_kernel(W::TICK_SURROUND_SIGMA / denom, s.kernel_r[0], s.kernel[0]);
         make_kernel(W::TICK_CORE_SIGMA / denom, s.kernel_r[1], s.kernel[1]);
-        s.kernel_n = n;
+        s.kernel_step = denom;
     }
     blur(glow, n, s.kernel_r[0], s.kernel[0], s.blur_a);
     blur(glow, n, s.kernel_r[1], s.kernel[1], s.blur_b);
@@ -762,12 +782,99 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
     }
 }
 
+// HSV of an RGB triple: hue (turns), saturation, value. mx == r is tested first (then g, then b).
+inline void hue_sat_value(float r, float g, float b, float& h, float& sat, float& val) {
+    const float mx = pymax(pymax(r, g), b), mn = pymin(pymin(r, g), b);
+    const float d = mx - mn;
+    const float safe = (d > 0.0f) ? d : 1.0f;
+    float h6;
+    if (mx == r) {
+        h6 = (g - b) / safe;
+        h6 = h6 - 6.0f * std::floor(h6 / 6.0f);  // % 6.0
+    } else if (mx == g) {
+        h6 = (b - r) / safe + 2.0f;
+    } else {
+        h6 = (r - g) / safe + 4.0f;
+    }
+    h = frac01(h6 / 6.0f);
+    sat = (mx > 0.0f) ? d / mx : 0.0f;
+    val = mx;
+}
+
+// The coloured glow's colour at full value: the hue of the picture around a pixel (each channel blurred with sigma
+// max(1, 0.06 n) px) turned by lean * MELODY_GLOW_LEAN_HUE, saturation at least MELODY_GLOW_SAT_MIN. glow_colours_begin blurs
+// the picture into the scratch (apply_ticks is over, so ring, blur_b and glow_out are free; blur_a holds a channel), then
+// GlowColours::at gives a pixel's colour.
+struct GlowColours {
+    const float* chan[3];
+    float mh, ms;
+    bool mean_ok;
+    float turn;
+    void at(int i, float* out) const {
+        float h, sat, v;
+        hue_sat_value(chan[0][i], chan[1][i], chan[2][i], h, sat, v);
+        if (v < 0.02f || sat < 0.08f) {  // nothing coloured near: the strip's own mean hue (amber if that is dull too)
+            h = mean_ok ? mh : 0.1f;
+            sat = mean_ok ? ms : 0.0f;
+        }
+        hsv_to_rgb(h + turn, pymax(sat, W::MELODY_GLOW_SAT_MIN), 1.0f, out[0], out[1], out[2]);
+    }
+};
+
+GlowColours glow_colours_begin(const float* rgb, int n, float lean, EffectState& s) {
+    if (s.glow_kernel_n != n) {
+        const float sigma = pymax(1.0f, W::MELODY_GLOW_LOCAL_SIGMA * static_cast<float>(n));
+        make_kernel(sigma, s.glow_kernel_r, s.glow_kernel);
+        s.glow_kernel_n = n;
+    }
+    GlowColours g;
+    float* chan[3] = {s.ring, s.blur_b, s.glow_out};
+    float mean[3] = {0.0f, 0.0f, 0.0f};
+    for (int c = 0; c < 3; ++c) {
+        for (int i = 0; i < n; ++i) {
+            s.blur_a[i] = rgb[3 * i + c];
+            mean[c] += rgb[3 * i + c];
+        }
+        blur(s.blur_a, n, s.glow_kernel_r, s.glow_kernel, chan[c]);
+        mean[c] /= static_cast<float>(n);
+        g.chan[c] = chan[c];
+    }
+    float mv;
+    hue_sat_value(mean[0], mean[1], mean[2], g.mh, g.ms, mv);
+    g.mean_ok = mv > 0.01f && g.ms >= 0.08f;
+    g.turn = W::MELODY_GLOW_LEAN_HUE * npclip(lean, -1.0f, 1.0f);
+    return g;
+}
+
+// The bend's signed speed, eased (up positive), and s.glow_motion, 0..1: how fast the pitch moves, eased with an attack and a
+// decay (a bend lights the glow, a held note leaves it dim). Returns the lean, -1..1.
+float update_glow_motion(const Features& f, float dt, EffectState& s) {
+    const float bend = finite(f.melody_bend);
+    if (s.have_glow_bend && dt > 0.0f) {
+        const float rate = npclip(100.0f * (bend - s.glow_bend) / dt, -W::MELODY_GLOW_LEAN_MAX_CENTS_S, W::MELODY_GLOW_LEAN_MAX_CENTS_S);
+        s.glow_vel += (rate - s.glow_vel) * (1.0f - std::exp(-dt / W::MELODY_GLOW_LEAN_TAU_S));
+        const float aim = clip01((std::fabs(s.glow_vel) - W::MELODY_GLOW_MOTION_DEAD_CENTS_S)
+                                 / (W::MELODY_GLOW_MOTION_FULL_CENTS_S - W::MELODY_GLOW_MOTION_DEAD_CENTS_S));
+        const float tau = (aim > s.glow_motion) ? W::MELODY_GLOW_MOTION_ATTACK_S : W::MELODY_GLOW_MOTION_DECAY_S;
+        s.glow_motion += (aim - s.glow_motion) * (1.0f - std::exp(-dt / tau));
+    }
+    s.glow_bend = bend;
+    s.have_glow_bend = true;
+    s.glow_lean = npclip(s.glow_vel / W::MELODY_GLOW_LEAN_FULL_CENTS_S, -1.0f, 1.0f);
+    return s.glow_lean;
+}
+
 // Add the melody glow ([wled] melody_glow): painted along the path it took since last frame, so a fast slide is a
-// smear, kept at the brightest of that and its fading trail; exactly the picture as it was without it.
+// smear, kept at the brightest of that and its fading trail; exactly the picture as it was without it. With
+// melody_glow_colour (s.glow_colour) it is the picture's own hue, leaning with the bend, brighter as the pitch moves.
 void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectState& s) {
     if (!f.melody_glow) {
         s.have_melody_glow = false;
         s.have_glow_x = false;
+        s.have_glow_rgb = false;
+        s.glow_vel = 0.0f;
+        s.have_glow_bend = false;
+        s.glow_motion = 0.0f;
         return;
     }
     float* glow = s.melody_glow;
@@ -775,6 +882,7 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     if (!s.have_melody_glow || s.melody_glow_n != n) {
         for (int i = 0; i < kMaxPixels; ++i) glow[i] = 0.0f;
         s.melody_glow_n = n;
+        s.have_glow_rgb = false;
     }
     const float decay = std::exp(-dt / W::MELODY_GLOW_TAIL_S);
     for (int i = 0; i < n; ++i) {
@@ -783,21 +891,42 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     }
     const float at = pymin(1.0f - W::MELODY_GLOW_EDGE, pymax(W::MELODY_GLOW_EDGE, 0.5f + W::MELODY_GLOW_REACH * s.melody_waves));
     const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_YIELD_FROM, W::MELODY_YIELD_FULL));
+    const bool colour = s.glow_colour;
+    const float lean = colour ? update_glow_motion(f, dt, s) : 0.0f;
+    const float bright = colour ? W::MELODY_GLOW_MOTION_FLOOR + (1.0f - W::MELODY_GLOW_MOTION_FLOOR) * s.glow_motion : 1.0f;
     if (lead > 0.0f) {
         const float from = s.have_glow_x ? s.glow_x : at;
         const float lo = (at < from) ? at : from, hi = (at < from) ? from : at;  // sorted((from, at))
+        GlowColours fresh{};
+        if (colour) {
+            if (!s.have_glow_rgb) {
+                for (int i = 0; i < kMaxPixels * 3; ++i) s.glow_rgb[i] = 0.0f;
+                s.have_glow_rgb = true;
+            }
+            fresh = glow_colours_begin(rgb, n, lean, s);
+        }
         for (int i = 0; i < n; ++i) {
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
             const float d = off / W::MELODY_GLOW_SIGMA;
-            if (d * d > 100.0f) continue;
-            glow[i] = npmax(glow[i], W::MELODY_GLOW_LEVEL * lead * std::exp(-0.5f * (d * d)));
+            float lit = 0.0f;
+            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * lead * bright * std::exp(-0.5f * (d * d));
+            if (colour && lit >= glow[i]) {  // each pixel of the trail keeps the colour it was lit in
+                fresh.at(i, s.glow_rgb + 3 * i);
+            }
+            glow[i] = npmax(glow[i], lit);
         }
     }
     s.have_melody_glow = true;
     s.glow_x = at;
     s.have_glow_x = true;
-    for (int i = 0; i < n; ++i) {
-        for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * W::MELODY_GLOW_COLOUR[ch];
+    if (colour && s.have_glow_rgb) {
+        for (int i = 0; i < n; ++i) {
+            for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * s.glow_rgb[3 * i + ch];
+        }
+    } else {
+        for (int i = 0; i < n; ++i) {
+            for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * W::MELODY_GLOW_COLOUR[ch];
+        }
     }
 }
 

@@ -144,8 +144,13 @@ struct MelodyState {
     float weight;
     int notes;
     Lead lead;
-    bool exact_ok;                      // the integer model's preconditions held (the test checks it)
+    bool exact_ok;                      // the integer model's preconditions held (test_pitch checks it; pitch.cpp static_asserts them of the constants)
 };
+
+// melody's _lo_midi, 69 + 12 log2(lo_hz / 440), as the exact float64 the Python computes, x 2^56 (Melody::init's, for
+// its test). `ok` goes false (and 0 comes back) unless lo_hz is an integer in [110, 220); pitch.cpp static_asserts that
+// of MEL_LO_HZ.
+int64_t melody_lo_midi_u56(float lo_hz, bool& ok);
 
 class Melody {
 public:

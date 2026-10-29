@@ -10,7 +10,7 @@
 
 namespace prph {
 
-constexpr float kRebaseS = 1024.0f;  // Core's analysis-clock rebase (core.h): a power of two, so the subtraction is exact
+constexpr float kRebaseS = 256.0f;  // Core's analysis-clock rebase (core.h): a power of two, so the subtraction is exact
 
 struct Mood {
     // Ring capacities: DENSITY_SPAN_S (4 s) and HIT_SPAN_S (1 s) of frames at the 50 Hz ceiling, with slack for the

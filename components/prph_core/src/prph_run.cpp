@@ -1,15 +1,16 @@
 // prph_run -- the desktop runner for the parity harness: prph::Core end to end, called the way the firmware calls it.
 //   prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] [--inertia] [--swarm]
-//            [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--colour-clock] [--bands N]
-//            [--n-virtual 144] [--n-leds 288] [--mirror] [--silence-gate] [--seconds S] [--bench]
+//            [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] [--bands N]
+//            [--n-virtual 144] [--n-leds 288] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]
 // INPUT is mono 22.05 kHz audio: 16-bit little-endian PCM (converted x / 32768.0f), or raw float32 with --f32.
 // Writes JSONL (stdout by default) in tools/esp_profile.py's format: one {"k":"a",...} line per analysis with every Features
 // field and the profile's extras (flux, rise, rms_db, density, chroma_now, chord, key, events, melody_pitch, melody_notes,
 // walk_note, walk_pitch, walk_steps; NaN where there is nothing to read), then draw_fps / analysis_hz {"k":"d",...} lines
-// (draw k at k / draw_fps s) with the finished frame's SHA-1 (G R B wire order) and its first 8 pixels as [r, g, b].
+// (draw k at k / draw_fps s) with the finished frame's SHA-1 (G R B wire order) and every pixel's R G B bytes as hex ("rgb").
 // --variant sets the look first (live: inertia + dither + brightness 0.35, as esp_profile.VARIANTS); the flags change it.
 // --mic-curve applies prph_mic_curve.h and MIC_GAIN, as esp_profile.py --mic-curve does. --bench prints the mean and worst
 // microseconds per analysis (feed + analyse) and per draw (push + render) to stderr, and the two state sizes.
+// --profile times feed and analyse stage by stage (Core::set_clock) and prints a mean/max table to stderr; the output is unchanged.
 // The tool uses stdio; the core library itself never does.
 #include <chrono>
 #include <cmath>
@@ -28,8 +29,6 @@
 namespace {
 
 using prph::Features;
-
-constexpr int kPreviewPixels = 8;
 
 // A float as JSON the way Python's json writes it (NaN and the infinities as names).
 void put_num(std::FILE* f, float v) {
@@ -176,12 +175,18 @@ void write_draw(std::FILE* f, long k, const uint8_t* grb, int n_leds) {
     sha.update(grb, static_cast<size_t>(n_leds) * 3u);
     char hex[41];
     sha.hex_digest(hex);
-    std::fprintf(f, "{\"k\":\"d\",\"i\":%ld,\"sha1\":\"%s\",\"px\":[", k, hex);
-    const int npx = n_leds < kPreviewPixels ? n_leds : kPreviewPixels;
-    for (int p = 0; p < npx; ++p) {  // R, G, B (the buffer is G, R, B)
-        std::fprintf(f, "%s[%d,%d,%d]", p ? "," : "", grb[3 * p + 1], grb[3 * p], grb[3 * p + 2]);
+    std::fprintf(f, "{\"k\":\"d\",\"i\":%ld,\"sha1\":\"%s\",\"rgb\":\"", k, hex);
+    static const char kHex[] = "0123456789abcdef";
+    std::vector<char> line(static_cast<size_t>(n_leds) * 6u);
+    for (int p = 0; p < n_leds; ++p) {  // R, G, B (the buffer is G, R, B)
+        const uint8_t rgb[3] = {grb[3 * p + 1], grb[3 * p], grb[3 * p + 2]};
+        for (int c = 0; c < 3; ++c) {
+            line[static_cast<size_t>(6 * p + 2 * c)] = kHex[rgb[c] >> 4];
+            line[static_cast<size_t>(6 * p + 2 * c + 1)] = kHex[rgb[c] & 15];
+        }
     }
-    std::fputs("]}\n", f);
+    std::fwrite(line.data(), 1, line.size(), f);
+    std::fputs("\"}\n", f);
 }
 
 bool read_samples(const char* path, bool f32, std::vector<float>& out) {
@@ -204,8 +209,8 @@ bool read_samples(const char* path, bool f32, std::vector<float>& out) {
 int usage() {
     std::fprintf(stderr,
                  "usage: prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] "
-                 "[--inertia] [--swarm] [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--colour-clock] "
-                 "[--bands N] [--n-virtual N] [--n-leds N] [--mirror] [--silence-gate] [--seconds S] [--bench]\n");
+                 "[--inertia] [--swarm] [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] "
+                 "[--bands N] [--n-virtual N] [--n-leds N] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]\n");
     return 2;
 }
 
@@ -224,6 +229,22 @@ double us_since(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 }
 
+int64_t host_now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// --profile: Core's per-stage numbers (microseconds) as a mean/max table on stderr
+void print_profile(const prph::Core& core) {
+    std::fprintf(stderr, "prph_run: per-stage timing, microseconds\n  %-15s %9s %9s %9s %9s\n", "stage", "mean", "max", "last",
+                 "count");
+    for (int s = 0; s < prph::kStageCount; ++s) {
+        const prph::StageTime& st = core.profile().stage[s];
+        if (st.count == 0) continue;
+        std::fprintf(stderr, "  %-15s %9.1f %9lld %9lld %9lld\n", prph::Core::stage_name(s), st.mean(),
+                     static_cast<long long>(st.max), static_cast<long long>(st.last), static_cast<long long>(st.count));
+    }
+}
+
 prph::Core g_core;  // ~100 KB: static, as on the device
 
 }  // namespace
@@ -233,6 +254,7 @@ int main(int argc, char** argv) {
     const char* out_path = nullptr;
     bool f32 = false;
     bool bench = false;
+    bool profile = false;
     double seconds = -1.0;
     prph::Config cfg;
     // the profile's strip: 288 pixels on one output, 144 rendered and stretched, mirror off
@@ -274,6 +296,9 @@ int main(int argc, char** argv) {
             cfg.gain = prph::MIC_GAIN;
         } else if (std::strcmp(a, "--glow") == 0) {
             cfg.melody_glow = true;
+        } else if (std::strcmp(a, "--glow-colour") == 0) {
+            cfg.melody_glow = true;
+            cfg.melody_glow_colour = true;
         } else if (std::strcmp(a, "--colour-clock") == 0) {
             cfg.colour_clock = true;
         } else if (std::strcmp(a, "--bands") == 0 && more) {
@@ -290,6 +315,8 @@ int main(int argc, char** argv) {
             seconds = std::atof(argv[++i]);
         } else if (std::strcmp(a, "--bench") == 0) {
             bench = true;
+        } else if (std::strcmp(a, "--profile") == 0) {
+            profile = true;
         } else if (a[0] != '-' && input == nullptr) {
             input = a;
         } else {
@@ -327,6 +354,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (profile) core.set_clock(host_now_us);
     const size_t hop = static_cast<size_t>(core.hop());
     const int per = core.draws_per_analysis();
     std::vector<uint8_t> grb(static_cast<size_t>(core.n_leds()) * 3u);
@@ -349,6 +377,7 @@ int main(int argc, char** argv) {
         }
     }
     if (out != stdout) std::fclose(out);
+    if (profile) print_profile(core);
     if (bench) {
         std::fprintf(stderr,
                      "prph_run: %ld analyses %.1f us mean %.1f us worst; %ld draws %.1f us mean %.1f us worst; "

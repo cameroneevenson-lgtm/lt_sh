@@ -16,7 +16,7 @@ namespace prph {
 constexpr int kBins1024 = RealFft<1024>::kBins;  // 513
 constexpr int kBins2048 = RealFft<2048>::kBins;  // 1025
 constexpr int kMaxVirtual = 288;                 // 2 x 144
-constexpr int kMaxLeds = 288;
+constexpr int kMaxLeds = 360;
 
 struct Buffers {
     // FFT scratch shared by every analyser (each uses it only inside its own step). The FFTs run in place in fft_out:

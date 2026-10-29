@@ -19,6 +19,7 @@ struct Config {
     float gamma = wled_output::GAMMA_DEFAULT;
     float gain = 1.0f;                // linear, on the float samples (device: MIC_GAIN from prph_mic_curve.h)
     bool melody_glow = false;
+    bool melody_glow_colour = false;  // experimental, needs melody_glow: the glow takes the strip's hue around it, leaning with the bend
     bool colour_clock = false;
     bool mic_curve = false;           // multiply the three magnitude spectra by prph_mic_curve.h (main, pitch, wide hits)
     int timbre_bands = 96;            // the timbre's medians on this many log bands (the profile's TIMBRE_BANDS; 1..128)

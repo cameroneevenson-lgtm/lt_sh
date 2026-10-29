@@ -118,6 +118,14 @@ struct Timing {
     }
 };
 Timing g_t_analyse, g_t_draw;
+// Per-stage timing of prph::Core (Core::profile(), in esp_timer microseconds): the analysis task copies each stage's
+// last into these after every analyse and keeps the 1 s mean and the max since IDLE_SHOW started (or POST /profile/reset);
+// httpd reads them. Two extra rows hold the per-analysis sum of the feed stages and of the analyse stages.
+constexpr int kProfFeedSum = prph::kStageCount;
+constexpr int kProfAnalyseSum = prph::kStageCount + 1;
+constexpr int kProfRows = prph::kStageCount + 2;
+Timing g_t_stage[kProfRows];
+std::atomic<bool> g_prof_reset{false};  // POST /profile/reset: honoured by the analysis task, which owns the Timings
 std::atomic<uint32_t> g_draw_late{0};     // the draw task woke after its slot (xTaskDelayUntil)
 std::atomic<uint32_t> g_draw_skipped{0};  // show-time slots never drawn (the clock moved on by more than one)
 std::atomic<uint32_t> g_draw_waited{0};   // wakes whose due slot was past the latest analysis's (clamped to it)
@@ -165,6 +173,8 @@ void analyse_task(void*) {
         g_gate_open = false;
         ESP_LOGI(TAG, "IDLE_SHOW: core restarted, analysis running%s", mic_ok ? "" : " (mic error: silence)");
         g_t_analyse.reset();
+        for (Timing& t : g_t_stage) t.reset();
+        g_prof_reset = false;
         TickType_t wake = xTaskGetTickCount();
         while (arbiter::mode() == arbiter::Mode::IdleShow) {
             size_t got = 0;
@@ -183,6 +193,24 @@ void analyse_task(void*) {
             core.analyse(g_out);
             const int64_t ready = esp_timer_get_time();
             g_t_analyse.add(static_cast<uint32_t>(ready - t0), static_cast<uint32_t>(hz));
+            if (g_prof_reset.exchange(false)) {
+                for (Timing& t : g_t_stage) t.reset();
+            }
+            {
+                const prph::Profile& pr = core.profile();
+                int64_t sum_feed = 0, sum_analyse = 0;
+                for (int st = 0; st < prph::kStageCount; ++st) {
+                    const int64_t v = pr.stage[st].last;
+                    g_t_stage[st].add(static_cast<uint32_t>(v), static_cast<uint32_t>(hz));
+                    if (st < prph::kStFeedTotal) {
+                        sum_feed += v;
+                    } else if (st > prph::kStFeedTotal && st < prph::kStAnalyseTotal) {
+                        sum_analyse += v;
+                    }
+                }
+                g_t_stage[kProfFeedSum].add(static_cast<uint32_t>(sum_feed), static_cast<uint32_t>(hz));
+                g_t_stage[kProfAnalyseSum].add(static_cast<uint32_t>(sum_analyse), static_cast<uint32_t>(hz));
+            }
             // This analysis's show time is g_produced / hz (Core counts hops): its offset against the wall clock.
             xSemaphoreTake(g_qlock, portMAX_DELAY);
             const int64_t offset = ready - g_produced * analysis_us;
@@ -364,6 +392,7 @@ bool start() {
         return false;
     }
     g_core = ::new (static_cast<void*>(g_core_mem)) prph::Core();
+    g_core->set_clock(esp_timer_get_time);  // per-stage timing; survives init() and restart()
     g_grb[0] = g_buf->grb;
     g_lock = xSemaphoreCreateMutex();
     g_qlock = xSemaphoreCreateMutex();
@@ -393,6 +422,8 @@ bool start() {
              static_cast<double>(g_cfg.brightness), g_cfg.silence_gate ? "on" : "off");
     return true;
 }
+
+void profile_reset() { g_prof_reset.store(true, std::memory_order_relaxed); }
 
 void status_json(JsonW& j) {
     j.obj("show");
@@ -428,6 +459,21 @@ void status_json(JsonW& j) {
     j.kv("gate_open", g_gate_open.load());
     j.kvf("gate_db", g_gate_db.load(), 1);
     j.kv("gate_opens", static_cast<unsigned long>(g_gate_opens.load()));
+    // Core's stages in microseconds: last, avg over the last second of analyses, max since IDLE_SHOW started (or
+    // POST /profile/reset). feed_sum/analyse_sum are the per-analysis sums of the stages; feed_total/analyse_total
+    // are the spans' own timings, so total minus sum is time lost to preemption.
+    j.obj("stages_us");
+    for (int st = 0; st < kProfRows; ++st) {
+        const char* name = st < prph::kStageCount ? prph::Core::stage_name(st)
+                                                  : (st == kProfFeedSum ? "feed_sum" : "analyse_sum");
+        const Timing& t = g_t_stage[st];
+        j.obj(name);
+        j.kv("last", static_cast<unsigned long>(t.last.load()));
+        j.kv("avg", static_cast<unsigned long>(t.mean.load()));
+        j.kv("max", static_cast<unsigned long>(t.max.load()));
+        j.end_obj();
+    }
+    j.end_obj();
     j.obj("stack_free_min");  // bytes never used (uxTaskGetStackHighWaterMark)
     j.kv("hy_analyse", stack_free(g_analyse_task));
     j.kv("hy_analyse_size", static_cast<unsigned long>(kAnalyseStack));

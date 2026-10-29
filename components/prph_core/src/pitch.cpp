@@ -202,7 +202,9 @@ int64_t exact_lo_midi_u56(float lo_hz, bool& ok) {
     const uint64_t t = q - (uint64_t{1} << 52);
     Mp pos = mp_zero(), neg = mp_zero();
     Mp p = mp_from(t, 128 - 52);
-    for (uint32_t k = 1; k < 400 && mp_nonzero(p); ++k) {
+    // until t^k leaves the 128-bit fraction: 88 terms at MEL_LO_HZ 150 (t = 0.36), some 2,000 at 219 Hz (t = 0.99); the
+    // old cap of 400 stopped the series short from 212 Hz on (test_pitch checks every integer lo in [110, 220))
+    for (uint32_t k = 1; k < (1u << 14) && mp_nonzero(p); ++k) {
         const Mp term = mp_div_small(p, k);
         if (k & 1) {
             pos = mp_add(pos, term);
@@ -228,11 +230,15 @@ int64_t exact_lo_midi_u56(float lo_hz, bool& ok) {
     }
     const bool sticky = mp_nonzero(rem);
     // |log2(q)| = 2 - f = 1 + g 2^-64 with g = 2^64 - f (the exact g a hair under when sticky); to 53 bits: 2^52 + g 2^-12
-    const uint64_t g = ~f + 1;
-    uint64_t m = g >> 12;
-    const uint64_t low = g & 0xfff;
-    if (low > 0x800 || (low == 0x800 && !sticky && (m & 1) != 0)) ++m;
-    const auto mant = static_cast<int64_t>((uint64_t{1} << 52) + m);  // |log2(q)| x 2^52
+    // f = 0 only at y = 1 (lo = 110 Hz): |log2(q)| = 2 exactly, which has no 64-bit g (2^64 wraps to 0)
+    int64_t mant = int64_t{1} << 53;  // |log2(q)| x 2^52
+    if (f != 0 || sticky) {
+        const uint64_t g = ~f + 1;
+        uint64_t m = g >> 12;
+        const uint64_t low = g & 0xfff;
+        if (low > 0x800 || (low == 0x800 && !sticky && (m & 1) != 0)) ++m;
+        mant = static_cast<int64_t>((uint64_t{1} << 52) + m);
+    }
     const int64_t m12 = rn53(12 * mant);                               // |12 log2(q)| x 2^52
     const int64_t l52 = rn53((int64_t{69} << 52) - m12);               // 69 + 12 log2(q), x 2^52
     return l52 * 16;
@@ -250,7 +256,33 @@ float median_of(const float* v, int n) {  // np.median of n <= kWalkMaxHold valu
 
 float ease(float dt, float tau) { return 1.0f - std::exp(-dt / tau); }
 
+// What Melody::init's integer model needs of its constants (exact_lo_midi_u56, decimal_u56, the kin mask), checked where
+// a change to them shows: a constant outside these would otherwise run the melody on zeros (exact_ok false).
+constexpr bool whole(float x) { return static_cast<float>(static_cast<long>(x)) == x; }
+constexpr bool hundredths(float x) {
+    return x >= 0.0f && static_cast<float>(static_cast<long>(x * 100.0f + 0.5f)) / 100.0f == x;
+}
+constexpr bool kin_whole() {
+    for (float k : mel::MEL_KIN)
+        if (!whole(k)) return false;
+    return true;
+}
+constexpr bool kin_span_on_grid() {
+    const float steps = mel::MEL_KIN_SPAN * static_cast<float>(mel::MEL_GRID);
+    const float d = steps - static_cast<float>(static_cast<long>(steps + 0.5f));
+    return d < 1e-4f && d > -1e-4f;
+}
+static_assert(whole(mel::MEL_LO_HZ) && mel::MEL_LO_HZ >= 110.0f && mel::MEL_LO_HZ < 220.0f,
+              "exact_lo_midi_u56 takes an integer MEL_LO_HZ with MEL_LO_HZ / 440 in [1/4, 1/2)");
+static_assert(mel::MEL_HI_HZ / mel::MEL_LO_HZ < 8.0f, "kMelMaxCandidates holds three octaves of the grid");
+static_assert(kMelKin <= 16 && kin_whole() && kin_span_on_grid(), "the kin mask: whole MEL_KIN, MEL_KIN_SPAN on the grid");
+static_assert(hundredths(mel::MEL_NEAR) && hundredths(mel::MEL_JOIN) && hundredths(mel::MEL_STEADY) &&
+                  hundredths(mel::MEL_MAX_STEP) && hundredths(mel::MEL_KIN_SPAN),
+              "decimal_u56 takes non-negative hundredths");
+
 }  // namespace
+
+int64_t melody_lo_midi_u56(float lo_hz, bool& ok) { return exact_lo_midi_u56(lo_hz, ok); }
 
 // ---- PitchSpectrum ----------------------------------------------------------------------------------------------------
 

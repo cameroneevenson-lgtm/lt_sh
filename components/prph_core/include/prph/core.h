@@ -24,8 +24,10 @@
 // k0 / draw_fps as in the profile, kept as whole analyses since restart(). Two rebases keep the float clocks small over an
 // all-night show, both invisible to what is drawn:
 //  - the analysis clock (OnsetDetector's now, handed on as a float, and the times the TempoTracker and the Kalman clock
-//    store from it) moves back by kRebaseS (1024 s, a power of two: exact) once it passes 2 x kRebaseS, all three
-//    together. Mood, Entrance and Ticks keep their own double clocks, which need none, and nothing compares them with it.
+//    store from it) moves back by kRebaseS (256 s, a power of two: exact) once it passes 2 x kRebaseS, all three
+//    together, so they live in [256, 512) s with the show time's 3e-5 s of grain (a clock 256 s or more in keeps every
+//    frame-to-frame dt exact: Sterbenz). Mood, Entrance and Ticks keep their own double clocks, which need none, and
+//    nothing compares them with it.
 //  - the show time (Features.t, the interpolator, the effect state's frame time, freeze and queued sparks) moves back by
 //    kShowRebaseS (240 s: two turns of the colour clock, a whole number of analyses and draws) once it passes twice that,
 //    so a float show time keeps 3e-5 s resolution.
@@ -37,6 +39,10 @@
 // analysers are fed zeros, so the show sees the digital silence the PC's loopback gives (SILENCE_RMS fires, the levels fade,
 // the mood falls). The decision applies from the next hop on (one hop of latency). It starts closed. Costs one more
 // 1024-point FFT per analysis. Checked on the unit through /status (Core::gate_open, Core::gate_db).
+// An opening is not a fresh show: the PC's show keeps its analysers through a silent loopback while it is lit (fresh ears
+// only when it is turned on), and so does this. The entrance (and the drop flash and snaps it brings) then fires after a
+// pause as the Python's does on the same zeros, one hop later: after about 5 s of pause in steady music, never after a
+// 1-3 s one (prph_tests "core silence gate and the entrance"). A fresh show could not fire one for ENTRANCE_QUIET_S.
 #pragma once
 
 #include <cstddef>
@@ -67,6 +73,43 @@ constexpr float kGateOpenDb = 6.0f;                     // silence gate: open th
 constexpr float kGateCloseDb = 3.0f;                    // ... close under this ...
 constexpr float kGateHoldS = 1.0f;                      // ... once it has stayed under it this long
 
+// Per-stage timing (Core::set_clock): what feed() and analyse() spent in each stage, in the clock's microseconds. A feed()
+// call sums its chunks, so a stage is the whole call's time in it. The stages of each span are timed back to back; the span
+// total is read on its own, so total minus the sum of the stages is what fell outside them (the clock calls themselves, and
+// anything that preempted the task there).
+enum Stage : int {
+    kStFeedAnalyzer,    // feed: Analyzer.feed
+    kStFeedPitch,       // feed: PitchSpectrum.feed
+    kStFeedWide,        // feed: WideHits.step (only with cfg.wide_hits)
+    kStFeedCopy,        // feed: the gate's ring copy and the gain
+    kStFeedTotal,       // feed: the whole call
+    kStGate,            // analyse: the analysis-clock rebase check and the silence gate's FFT
+    kStAnalyzer,        // analyse: Analyzer.step
+    kStOnsets,
+    kStTimbre,
+    kStTempo,           // TempoTracker.step and BarTracker.step
+    kStTicks,
+    kStHarmony,
+    kStEntranceMood,    // Entrance.step, the strongest tick and Mood.step
+    kStCrash,
+    kStPitch,           // PitchSpectrum.step: the 2048-point FFT
+    kStWalk,
+    kStMelody,
+    kStContrast,
+    kStFeatures,        // the show time, the Features and the probe
+    kStAnalyseTotal,    // analyse: the whole call
+    kStageCount
+};
+
+struct StageTime {
+    int64_t last = 0, max = 0, sum = 0, count = 0;     // the clock's microseconds
+    double mean() const { return count > 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0; }
+};
+
+struct Profile {
+    StageTime stage[kStageCount];
+};
+
 // What an analysis read beyond Features: the parity harness's extra fields (tools/esp_profile.py EXTRAS).
 struct Probe {
     float flux = 0.0f;              // OnsetDetector.flux
@@ -88,7 +131,7 @@ class Core {
 public:
     // Builds the tables (curves, gamma) and constructs `buf` in place, then restart(). False (and nothing to run) on a
     // Config outside what the port carries: analysis_hz 1..50 dividing sample_rate and draw_fps, n_virtual 1..288, the
-    // two outputs 1..288 pixels together, wide_window 512, timbre_bands 1..128.
+    // two outputs 1..360 LEDs together, wide_window 512, timbre_bands 1..128.
     bool init(const Config& cfg, Buffers& buf);
     // A fresh show (the Python's `_ears()`): show time 0, every analyser, clock and draw state as new. Keeps the tables.
     void restart();
@@ -102,6 +145,15 @@ public:
     // The frame for show time t (seconds since restart(), at or after the latest push): n_leds() x 3 bytes, G R B.
     void render(double t, uint8_t* grb);
 
+    // Timing, off by default: with no clock nothing is read or recorded, and what the show makes is the same bit for bit
+    // with one. `now_us` is a monotonic microsecond counter (esp_timer_get_time; the host's steady_clock). Set it with both
+    // tasks parked, like restart(); it survives restart() and init(). The profile is the latest feed()/analyse() calls'
+    // numbers since the last reset_profile() (restart() leaves it alone).
+    void set_clock(int64_t (*now_us)()) { clock_ = now_us; }
+    const Profile& profile() const { return profile_; }
+    void reset_profile() { profile_ = Profile{}; }
+    static const char* stage_name(int stage);
+
     // Recurring numbers.
     int hop() const { return hop_; }
     int n_leds() const { return n_leds_; }
@@ -112,6 +164,7 @@ public:
     const Probe& probe() const { return probe_; }           // the latest analysis's extras
     bool gate_open() const { return gate_open_; }
     float gate_db() const { return gate_db_; }              // the latest hop's power over the room floor, dB
+    float analysis_clock() const { return onsets_.now(); }  // the onset clock the tracker reads (rebased, see above)
 
     // The two rebases (normally automatic, see above); public so a test can force one.
     void rebase_analysis_clock();
@@ -119,7 +172,8 @@ public:
 
 private:
     void gate_measure();
-    void forward(const float* samples, size_t n);
+    void forward(const float* samples, size_t n, int64_t* acc, int64_t& t);
+    int64_t lap(Stage s, int64_t since);
 
     Config cfg_;
     Buffers* buf_ = nullptr;
@@ -168,6 +222,9 @@ private:
     int64_t show_epoch_ = 0;         // show-time rebases so far (the analysis side's count) ...
     int64_t draw_epoch_ = 0;         // ... and the draw side's
     Probe probe_;
+
+    int64_t (*clock_)() = nullptr;
+    Profile profile_;
 
     // the draw side
     Interpolator interp_;

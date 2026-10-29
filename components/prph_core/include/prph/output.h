@@ -17,7 +17,7 @@
 
 namespace prph::output {
 
-constexpr int kMaxLeds = 288;                 // buffers.h kMaxLeds: the largest strip the fixed state covers
+constexpr int kMaxLeds = 360;                 // buffers.h kMaxLeds: the largest strip the fixed state covers
 constexpr int kMaxChannels = 3 * kMaxLeds;    // the dither's residual: one float per pixel and channel (RGB order)
 constexpr int kGammaSteps = 1024;                 // intervals in the float gamma table
 constexpr int kGammaTableSize = kGammaSteps + 1;  // ... and the end of the last
