@@ -148,8 +148,8 @@ std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last 
 // snapshot comes from status.cpp's static array.
 constexpr uint32_t kAnalysisSpikeUs = 15000;
 constexpr uint32_t kDrawSpikeUs = 10000;
-constexpr int kEvTasks = 12;
-constexpr int kEvents = 16;  // per kind
+constexpr int kEvTasks = 10;
+constexpr int kEvents = 8;  // per kind (16 cost 3 KB of heap; the 10-minute run on 9f9a82c had min_free 11.2 KB)
 constexpr int kEvTop = 4;
 constexpr int kEvStages = 3;
 

@@ -148,7 +148,7 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
   at boot. `draw_fps` must be a multiple of the analysis rate (50).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
-- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 32 analyses over 15 ms and draw iterations over 10 ms, each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
+- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 draw iterations over 10 ms, each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
 - **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`/`sinf`/`cosf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction; `effects.cpp`'s per-pixel loops call these about a thousand times a frame) and esp-dsp's kernel are linked into IRAM; FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
 - **esp-dsp** (`CONFIG_PRPH_FFT_ESPDSP`, `main/idf_component.yml` pins `espressif/esp-dsp` 1.8.2, fetched into `managed_components/` at build time): prph_core is compiled with `PRPH_FFT_BACKEND=1`, so `RealFft` hands its N/2-point complex transform to `dsps_fft2r_fc32_ae32` (`main/fft_backend.cpp`, a caller-owned 4 KB twiddle table) and keeps its pack, real split and layout. **The device's bins therefore no longer match the host bit for bit** (float rounding of another operation order, 2e-7 of the largest bin); `fft_check` runs both backends on fixed signals at boot (`/status` `fft_check`: µs per transform and the largest difference, tolerance 1e-5 of the largest bin).
 - **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
@@ -173,6 +173,9 @@ analysis `max` columns include the `/status` polls themselves (below).
 | A-2 + interpolator, core, libm, libgcc in IRAM | `27b13d81c2-dirty` | 13.1 / 34.1 | 6.4-9.5 / 14.2 | 5659 / 599 / 29 / 0 | 25.8 K / 20.9 K | 12-32 % | 4 min, no reset |
 | A-3 committed A image | `6d8bdfef7b` | 13.2 / 47.6 (open, min 1); 9.0 (shut) | 6.7 / 15.2 (open); 5.0 (shut) | 1214 / 185 / 58 / 0 | 25.8 K / 21.0 K | 28-48 % | **10 min, no reset**; gate shut from minute 2 |
 | B esp-dsp (`PRPH_FFT_BACKEND=1`, core 6ce2894) | `6d8bdfef7b-dirty` | 12.1 (open) / 8.2 (shut) / 49.4 | 6.3-8.5 / 16.1 | 663 / 105 / 34 / 0 | 20.9 K / 16.0 K | 34-46 % | 5 min, no reset |
+| C `hy_analyse` at 6 | `99d49677f1-dirty` | 11.8 (open) / 8.3 (shut) / **17.4** | 6.4 / 17.1 | 2138 / 264 / 39 / 0 | 20.8 K / 15.9 K | 13-39 % | 5 min, no reset, no analysis over 22 ms |
+| E event recorder (10 ms draw / 15 ms analysis cut) | `f2b5e04440-dirty` | 11.9 (open) / 8.3 (shut) / 17.0 | 9.5 / 16.5 | 11619 / 1235 / 10 / 0 | 16.8 K / 12.0 K | 8-14 % | 5 min, no reset; findings below |
+| D-1 committed image, 16-event rings | `9f9a82cbcf` | 11.6-12.2 (open throughout) / 27.7 | 6.4-9.5 / 17.6 | 11859 / 1242 / 39 / 0 | 17.6 K / 11.2 K | 8-33 % | **10 min, no reset**; all 28 analyses over 15 ms at the poll minutes (`tiT` 1.2-3.8 ms + `emac_rx`) |
 
 Step 2's reset, found in A: `hy_draw`'s `xTaskDelayUntil` on an absolute grid never blocked again once a draw body had
 overrun the 10 ms period (the grid fell behind the tick count; every call returned at once until the deficit was paid
@@ -180,9 +183,26 @@ back at period - body per iteration, each rendering a stale slot). A lit, loud s
 ran flat out for tens of seconds, IDLE1 never fed the task watchdog, and the unit reset. `wait_next_wake` (above) fixes
 the loop; IDLE1 stays watched. Faster draws (IRAM) made it worse only in that the body hovered at the period.
 
-The draw is content-bound: on a loud passage `effects.cpp`'s per-pixel loops (shadows: 3 sinf + expf + 3 float divides
-a pixel; the ticks' and sparks' Gaussians) cost 9-10 ms a frame, so 100 fps runs 35-45 % late there and each late frame
-skips a slot (about 90 fps). A cheaper render is prph_core work, not placement.
+The draw is content-bound, not interfered with. The event recorder's 5-minute run (`f2b5e04440-dirty`, the strip lit):
+2,457 draw iterations over 10 ms, 2 of them with another task running on core 1 (`emac_rx` 1-2 ms, `ipc1`, `ddp_rx`); in
+every one the render segment itself was 9.9-10.9 ms (lock 5-90 µs, begin 80-250 µs, transmit wait 30-300 µs), at mood
+0.56-0.68 with **no ticks, no hit, no crash** (`effects.cpp`'s base per-pixel pass: with the shadows' offsets on, each of
+288 pixels costs 3 sinf + 3 expf + about 6 float divides + 2 HSV conversions); the one 14.6 ms frame carried 28 ticks at
+loud 0.78. With the gate shut (quiet room, mood low) the same frame takes 5.0 ms. So on a lit, busy passage 100 fps
+runs late in bursts (31 % of one minute, 0.2 % of the next; each late frame skips a slot: about 90 fps there). A cheaper
+render is prph_core work (the shadows' sinf/expf per pixel), not placement.
+
+The analysis is deterministic once the polls are above it: in the same run 5 analyses of 15,000 passed 15 ms (17.0 ms
+max), 3 of them with `emac_rx`/`tiT` running (the keep-alive traffic). The per-stage "over twice its average" counts
+(analyzer 848, melody 843, tempo 341 of 15,000 analyses) are the gate opening (analyzer and melody go from 40 µs shut to
+650-2,100 µs open, and the last-second average lags) and the tempo stage's own burstiness on onsets, not interference.
+
+Like for like (gate shut / gate open), esp-dsp took the analysis from 9.0 / 13.2 ms (`6d8bdfef7b`) to 8.2 / 11.8 ms:
+pitch fft 2.06 -> 1.48 ms, analyzer 0.97 -> 0.66, gate 0.87 -> 0.66, feed wide 2.07 -> 1.87 (shut: 1.49 -> 1.32).
+Run-to-run differences in the averages are the room's sound (the gate state), not the image: the A-3 10-minute run was
+quiet from minute 2 (9.0 ms, 0.1 % late), B's and C's runs had music in most minutes (11.8 ms, 1-31 % late by minute).
+Heap `min_free` 21.0 -> 15.9 KB: esp-dsp's 4 KB twiddle table in `.bss`, plus the first recorder's 1.3 KB task snapshot
+on the heap at each show start (now status.cpp's static array).
 
 The analysis `max`: B's event recorder shows every analysis over 22 ms coinciding with a `/status` poll, with httpd
 (8-25 ms, same priority 5 as `hy_analyse`, time-sliced against it), lwIP's `tiT` (3-12 ms, priority 18), `emac_rx` and
