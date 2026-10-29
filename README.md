@@ -12,7 +12,8 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `e26c452`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `6b2adac`, branch `heap`, built
+with `PRPH_GLOW_COLOUR=0`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
 ## Layout
@@ -124,7 +125,7 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   the next frame into the second grb buffer while the first is on the wire; show time rebases at each start.
 - **The show is prph::Core** (prph_strk's prph_core). `Core::init` once at boot on `hy_analyse` (its `restart()` needs
   more than the 4 KB main task); `restart()` on every IDLE_SHOW start (under the lock); per hop of 441 samples (50 Hz)
-  `feed` -> `analyse` -> a 3-deep queue. Config = Cameron's live PC look: inertia (+ interlace), dither, brightness 0.35,
+  `feed` -> `analyse` -> a 3-deep queue. Config = Cameron's live PC look: inertia (+ interlace), dither (NVS `dither`), brightness 0.35,
   wide hits (512), no swarm, the mic curve and `MIC_GAIN`, the silence gate on; 288 virtual pixels on 144 + 144 LEDs
   (output 1 not fitted), mirror off.
 - **One clock, the mic's.** Core stamps analysis j at j / 50 s (a count of hops). Each analysis's wall time minus its
@@ -139,16 +140,21 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   flat out for tens of seconds after an overrun (W5, 2026-10-29). `/status` counts `draw_skipped`, `draw_held`,
   `draw_waited`, `queue_dropped`, `stalls`, and `push_lag_ms` (the envelope after the restart); `mic.run` is samples /
   esp_timer since the mic started (`ppm`).
-- **RAM.** Core (116,224 B) is raw storage in `.bss`, constructed at boot; Buffers (38,728 B) is one heap allocation at
-  boot. Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
+- **RAM.** Core (116,224 B) is raw storage in `.bss`, constructed at boot; Buffers is one heap allocation at boot (3,888 B
+  smaller than prph_core's default: `CMakeLists.txt` builds it with `PRPH_GLOW_COLOUR=0`, which leaves the coloured melody
+  glow out; the device never sets `melody_glow_colour`, and `Core::init` refuses it). Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
   internal RAM, the 0x3FFE0000 bank, is heap only). prph_core's shared FFT twiddles (`417d431`) and in-place FFT
   (`249e67c`) took 13.5 KB off Core and 14 KB off Buffers. The `/capture` stream buffer (16 KB) exists only while a
-  capture runs; `/status` renders into 6 KB (the document is ~3.5 KB).
-- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1`** (any subset; local subnet only; all values checked
-  before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
-  at boot. `draw_fps` must be a multiple of the analysis rate (50).
+  capture runs; `/status` streams through a static 1 KB buffer (the document is about 9 KB once the event rings are
+  full). Task stacks are sized to their measured peaks plus at least 1 KB (the heap tables below); `/status` `tasks`
+  gives every task's `stack_free`.
+- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1`** (any subset; local subnet only; all values
+  checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` and restarts the unit: the core is
+  configured once, at boot. `draw_fps` must be a multiple of the analysis rate (50). Dither off:
+  `curl -X POST "http://172.16.1.222/settings?dither=0"` (`=1` restores it); `/status` `settings.dither` and
+  `hybrid.show.dither` report it.
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
-- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
+- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority, run time since boot (`now_us` is the counter), so two polls give each core's idle share, and `stack_free` (bytes never used since boot).
 - **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction) and esp-dsp's kernel are linked into IRAM (since prph_core 367daea, W6, `sinf`/`cosf`/`floorf` run per frame, not per pixel, and are back in flash); FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
 - **esp-dsp** (every build; `main/idf_component.yml` pins `espressif/esp-dsp` 1.8.2, fetched into `managed_components/` at build time): prph_core is compiled with `PRPH_FFT_BACKEND=1`, so `RealFft` hands its N/2-point complex transform to `dsps_fft2r_fc32_ae32` (`main/fft_backend.cpp`, a caller-owned 4 KB twiddle table) and keeps its pack, real split and layout. The bins differ from the host's butterfly by float rounding (2e-7 of the largest bin; the device need not match the PC bit for bit); `fft_check` runs both backends on fixed signals at boot, before any show, and builds the twiddle table (`/status` `fft_check`: µs per transform and the largest difference, tolerance 1e-5 of the largest bin).
 - **`render_check`** (`main/render_check.cpp`, at boot after `fft_check`, `/status` `render_check`): a fixed loud passage (`main/render_check_features.h`: 50 draws of 288 px, 28 ticks, mood 0.45 with the shadows' offsets on) through `effects::render`, which reads its Gaussians from prph_core's 513-float table, against the host's last frame with an exact `gauss()` (`main/render_check_ref.h`, written by `tools/render_check_ref.sh` in WSL from the vendored core; regenerate it after a re-vendor that touches `effects.cpp`): `max_diff` against `tolerance` 5e-4, `us_loud` the last draw's render time.
@@ -157,14 +163,46 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29, W6): `dist/lt_sh_0cb6c641ca_hybrid.bin`** (644,592 B, prph_core `367daea`: the render's
-Gaussian table, hoists and reciprocals, exact output fast paths; esp-dsp 1.8.2 in every build), flashed over `/ota`,
-valid on every boot, `render_check` ok (max |diff| 9.10e-5 against the exact host frame, tolerance 5e-4; the loud 28-tick
-test draw renders in 2.9 ms), `fft_check` ok. Left dark, `idle_show` 0, **`draw_fps` 150** in NVS. With music near the
-mic (gate open every minute): 150 fps late 0.04 %, draw 4.5 ms CPU per frame / 6.5 ms max, analysis 12.3 ms per
-analysis / 16.3 ms max, heap 17.3 K free / 10.9 K minimum, IDLE1 32 %. IRAM 120,775 B used, 10,297 free (sinf/cosf/
-floorf back in flash); static DRAM 167,272 of 180,736 B (the table is 2,052 B of `.bss`, so the heap is about 2 KB
-lower than W5's). The W5 image it replaced: `dist/lt_sh_23075085f7_hybrid.bin`.
+**Last good (2026-10-29, heap): `dist/lt_sh_e1f913d93d_hybrid.bin`** (642,976 B, prph_core `6b2adac` on prph_strk branch
+`heap`: W6's render plus `PRPH_GLOW_COLOUR`; task stacks sized to measured peaks; `dither` an NVS setting), flashed over
+`/ota`, valid, `render_check` ok (max |diff| 9.10e-5, the loud 28-tick test draw 2.9 ms), `fft_check` ok, PC mode clean
+(`led_errors` 0, `bad` 0, `rx_errors` 0). `POST /settings?dither=0` then `=1` round-tripped (`settings.dither` and
+`hybrid.show.dither` false, then true; `dither=2` is a 400). Left dark, `idle_show` 0, `dither` 1, **`draw_fps` 150** in
+NVS. 5-minute lit run at 150 fps (room sound, gate open in 4 of 6 polls): 149.9 drawn/s, late 12 of 40,124 iterations
+(0.03 %), 0 skipped, 0 queue drops, draw 4.3 ms CPU per frame / 7.5 ms max, analysis 11.9 / 15.8 ms, **heap 26.7 K
+free / 21.1 K minimum** / 25.6 K largest, IDLE1 36 %. IRAM 118,939 B used, 12,133 free; static DRAM 167,272 of
+180,736 B. The W6 image it replaced: `dist/lt_sh_0cb6c641ca_hybrid.bin`.
+
+Heap (2026-10-29), one lever per image, each a 5-minute lit run at 150 fps (room sound, brightness 0.35), `/status` once a
+minute; free and largest with the show on, `min_free` since boot (each image booted by its OTA). On every image the
+minimum fell 4-6 K below the steady free during the first two polls after the show started (the `/status` document grows
+to about 9 KB as the event rings fill); `show` is the boot-stage mark once the show tasks exist.
+
+| lever | image | heap free / min / largest, show on | boot `show` mark | late (of iterations) |
+| --- | --- | --- | --- | --- |
+| W6 baseline | `0cb6c641ca` | 17,416 / 12,444 / 16,384 | 26,428 | 35 of 40,058 (0.09 %) |
+| `/status` `tasks` `stack_free`, `dither` setting (no heap change) | `a8cee30a7c-dirty` | 17,392 / 12,556 / 16,384 | 26,428 | 18 of 40,035 (0.04 %) |
+| + task stacks (7,680 B less) | `a8cee30a7c-dirty` | 24,984 / 18,504 / 23,552 | 34,028 | 27 of 39,366 (0.07 %) |
+| + `PRPH_GLOW_COLOUR=0` (Buffers 3,888 B smaller) | `a8cee30a7c-dirty` | 27,028 / 20,676 / 25,600 | 36,076 | 44 of 40,044 (0.11 %) |
+| committed | **`e1f913d93d`** | 26,660 / 21,080 / 25,600 | 36,076 | 12 of 40,124 (0.03 %) |
+
+The coloured glow's 3,888 B raised the heap by 2,048 B (boot mark, free and largest alike); the other 1,840 B did not
+show up in the internal 8-bit heap. The event recorder's rings (8 per kind, `.bss`) are unchanged.
+
+Task stacks in bytes (used = size - `stack_free`, after a lit 150 fps run and PC mode at 200 fps with the guard
+clamping; `hy_analyse`'s peak is `Core::init`):
+
+| task | size before -> after | used | free after |
+| --- | --- | --- | --- |
+| `hy_analyse` | 9,216 -> 7,680 | 5,944-5,960 | 1,720 |
+| `hy_draw` | 7,168 -> 6,144 | 4,632-4,680 | 1,464 |
+| `httpd` | 6,144 -> 5,120 (an OTA ran through it) | 2,404-2,468 | 2,652 |
+| `ddp_rx` | 4,096 -> 3,072 | 1,940-2,036 | 1,036 |
+| `ddp_led` | 4,096 -> 3,072 | 1,932 | 1,140 |
+| `emac_rx` (`net.cpp`; the IDF default) | 4,096 -> 2,048 | 868-964 | 1,084 |
+
+Unchanged (free): `button` 3,072 (1,132), `main` 4,096 (336-400), `tiT` 3,072 (2,448), `esp_timer` 3,584 (2,212),
+`Tmr Svc` 2,048 (1,556), `sys_evt` 2,304 (824), `ipc0`/`ipc1` 1,024 (500).
 
 W6 (2026-10-29), 5-minute lit runs, brightness 0.35, numbers m1 -> m5 (240 s) from `/status` once a minute: drawn frames
 and late iterations are deltas, CPU per frame is `hy_draw`'s / `hy_analyse`'s run-time delta over the frames (the whole
@@ -188,8 +226,8 @@ the shadows' offsets: the render segment is the whole cost; the 130 µs waits ar
 at 100 fps none over 10 ms (the render segment's 1 s mean 4.2-4.6 ms); at 150 fps 3 over the 6 ms period in 4 minutes,
 render 5.6-6.5 ms on crash frames (crash 1.0, loud 0.79), one with `emac_rx` 2.3 ms beside it. Not measured on the
 unit: a 28-tick passage under music (the content heard had 0-4 ticks); `render_check`'s 2.9 ms for 28 ticks stands in.
-Heap `min_free` is under the plan's 14 KB bar on the W6 image (10.9-12.5 K, from a dip at minute 1-2 of each show
-start, as on W5's image at 12.9-14.4 K): the table's 2 KB; a 257-entry table (1 KB) is prph_core's option if it matters.
+Heap `min_free` was under the plan's 14 KB bar on the W6 image (10.9-12.5 K, from a dip at minute 1-2 of each show
+start, as on W5's image at 12.9-14.4 K); the heap work above took it to 21.1 K with the 513-entry table kept.
 
 Before that, W5's last good (2026-10-29): `dist/lt_sh_23075085f7_hybrid.bin` (635,184 B, prph_core `6ce2894`, esp-dsp 1.8.2),
 flashed over `/ota`, valid on every boot; the unit was left on it, dark, `idle_show` 0. Its 10-minute lit profile is the
@@ -288,8 +326,8 @@ over `/ota`, valid on every boot. Measured on the unit:
 Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaults); NVS namespace `lt_sh`
 overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (288), `max_ma`
 (2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (50, or 25), `mic_right`
-(PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35) and
-`gate` (on), the last three written by `POST /settings`.
+(PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35),
+`gate` (on) and `dither` (on), the last four written by `POST /settings`.
 
 ## Float flags
 

@@ -88,7 +88,7 @@ bool start() {
     g_netif = esp_netif_new(&ncfg);
 
     eth_mac_config_t mac_cfg = ETH_MAC_DEFAULT_CONFIG();
-    mac_cfg.rx_task_stack_size = 2048;  // emac_rx: 868 B used of the default 4096 (measured 2026-10-29, DDP at 200 fps)
+    mac_cfg.rx_task_stack_size = 2048;  // emac_rx: 868-964 B used (measured 2026-10-29, DDP at 200 fps)
     eth_esp32_emac_config_t emac_cfg = ETH_ESP32_EMAC_DEFAULT_CONFIG();
     emac_cfg.smi_gpio.mdc_num = p.eth_mdc;
     emac_cfg.smi_gpio.mdio_num = p.eth_mdio;
