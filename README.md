@@ -148,11 +148,12 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   capture runs; `/status` streams through a static 1 KB buffer (the document is about 9 KB once the event rings are
   full). Task stacks are sized to their measured peaks plus at least 1 KB (the heap tables below); `/status` `tasks`
   gives every task's `stack_free`.
-- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1`** (any subset; local subnet only; all values
-  checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` and restarts the unit: the core is
+- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1&dither_lock=0|1`** (any subset; local subnet only;
+  all values checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` / `dlock` and restarts the unit: the core is
   configured once, at boot. `draw_fps` must be a multiple of the analysis rate (50). Dither off:
-  `curl -X POST "http://172.16.1.222/settings?dither=0"` (`=1` restores it); `/status` `settings.dither` and
-  `hybrid.show.dither` report it.
+  `curl -X POST "http://172.16.1.222/settings?dither=0"` (`=1` restores it); `curl -X POST "http://172.16.1.222/settings?dither_lock=0"` makes the dither per channel again
+  (`=1`: R, G, B step together). `/status` `settings.dither`, `settings.dither_lock` and `hybrid.show.*` report them;
+  `white_soft` is fixed on (`hybrid.show.white_soft`).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
 - **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority, run time since boot (`now_us` is the counter), so two polls give each core's idle share, and `stack_free` (bytes never used since boot).
 - **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction) and esp-dsp's kernel are linked into IRAM (since prph_core 367daea, W6, `sinf`/`cosf`/`floorf` run per frame, not per pixel, and are back in flash); FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
@@ -163,15 +164,15 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29, heap): `dist/lt_sh_e1f913d93d_hybrid.bin`** (642,976 B, prph_core `6b2adac` on prph_strk branch
-`heap`: W6's render plus `PRPH_GLOW_COLOUR`; task stacks sized to measured peaks; `dither` an NVS setting), flashed over
-`/ota`, valid, `render_check` ok (max |diff| 9.10e-5, the loud 28-tick test draw 2.9 ms), `fft_check` ok, PC mode clean
-(`led_errors` 0, `bad` 0, `rx_errors` 0). `POST /settings?dither=0` then `=1` round-tripped (`settings.dither` and
-`hybrid.show.dither` false, then true; `dither=2` is a 400). Left dark, `idle_show` 0, `dither` 1, **`draw_fps` 150** in
-NVS. 5-minute lit run at 150 fps (room sound, gate open in 4 of 6 polls): 149.9 drawn/s, late 12 of 40,124 iterations
-(0.03 %), 0 skipped, 0 queue drops, draw 4.3 ms CPU per frame / 7.5 ms max, analysis 11.9 / 15.8 ms, **heap 26.7 K
-free / 21.1 K minimum** / 25.6 K largest, IDLE1 36 %. IRAM 118,939 B used, 12,133 free; static DRAM 167,272 of
-180,736 B. The W6 image it replaced: `dist/lt_sh_0cb6c641ca_hybrid.bin`.
+**Last good (2026-10-29, look): `dist/lt_sh_038d1343e0_hybrid.bin`** (644,752 B, prph_core `d9eb955`: `white_soft` fixed on,
+`dither_lock` an NVS setting, default on), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.84e-5, rendered with
+`white_soft` on, the loud 28-tick draw 3.3 ms), `fft_check` ok, `led_errors` 0, `bad` 0, `rx_errors` 0. `POST
+/settings?dither_lock=0` then `=1` round-tripped (`settings.dither_lock` and `hybrid.show.dither_lock` false, then true;
+`dither_lock=2` is a 400). The `main` task stack is 7,168 B (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`): its peak with the boot
+checks is 5,984 B, 1,184 B free (6,144 left 192). 5-minute lit run at 150 fps (room sound, gate open in 1 of 5 polls):
+150 drawn/s, late 125 of 45,207 frames (0.28 %), 0 skipped, 0 queue drops, draw 4.2 ms avg / 6.5 ms max, analysis 8.3 /
+15.6 ms, **heap 24.0 K free / 19.2 K minimum** (23.5 K largest), no reset. Left dark, `idle_show` 0, `dither` 1,
+`dither_lock` 1, `draw_fps` 150. The image it replaced: `dist/lt_sh_e1f913d93d_hybrid.bin`.
 
 Heap (2026-10-29), one lever per image, each a 5-minute lit run at 150 fps (room sound, brightness 0.35), `/status` once a
 minute; free and largest with the show on, `min_free` since boot (each image booted by its OTA). On every image the
@@ -201,7 +202,7 @@ clamping; `hy_analyse`'s peak is `Core::init`):
 | `ddp_led` | 4,096 -> 3,072 | 1,932 | 1,140 |
 | `emac_rx` (`net.cpp`; the IDF default) | 4,096 -> 2,048 | 868-964 | 1,084 |
 
-Unchanged (free): `button` 3,072 (1,132), `main` 4,096 (336-400), `tiT` 3,072 (2,448), `esp_timer` 3,584 (2,212),
+Unchanged (free): `button` 3,072 (1,132), `main` 4,096 (336-400; since the look update 7,168, 1,184 free), `tiT` 3,072 (2,448), `esp_timer` 3,584 (2,212),
 `Tmr Svc` 2,048 (1,556), `sys_evt` 2,304 (824), `ipc0`/`ipc1` 1,024 (500).
 
 W6 (2026-10-29), 5-minute lit runs, brightness 0.35, numbers m1 -> m5 (240 s) from `/status` once a minute: drawn frames
@@ -327,7 +328,7 @@ Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaul
 overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (288), `max_ma`
 (2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (50, or 25), `mic_right`
 (PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35),
-`gate` (on) and `dither` (on), the last four written by `POST /settings`.
+`gate` (on), `dither` (on) and `dlock` (on, channel-locked dither), the last five written by `POST /settings`.
 
 ## Float flags
 
