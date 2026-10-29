@@ -19,6 +19,7 @@
 #include "mic.h"
 #include "prph/buffers.h"
 #include "prph/core.h"
+#include "sdkconfig.h"
 #include "settings.h"
 
 namespace lt::hybrid_show {
@@ -132,6 +133,116 @@ std::atomic<uint32_t> g_draw_waited{0};   // wakes whose due slot was past the l
 std::atomic<uint32_t> g_draw_held{0};     // wakes with no new slot (the analysis clock had not moved on): no frame sent
 std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last full second
 
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+// Spike recorder: an analysis whose wall time passes kSpikeUs is a spike; what ran on core 0 meanwhile (the run-time
+// counters of every task that can run there, read before and after each analysis with vTaskGetInfo: about 2 us a task)
+// is kept for the last kSpikes of them, with the stage that took the hit. /status hybrid.show.spikes. The analysis's own
+// run time against its wall time separates preemption (another task's delta) from interrupt and cache time (no delta).
+constexpr uint32_t kSpikeUs = 22000;
+constexpr int kSpikeTasks = 20;
+constexpr int kSpikes = 4;
+constexpr int kSpikeTop = 5;
+struct SpikeTask {
+    TaskHandle_t h;
+    char name[configMAX_TASK_NAME_LEN];
+    uint64_t before;
+};
+SpikeTask g_sp_task[kSpikeTasks];
+int g_sp_n = 0;
+struct Spike {
+    uint32_t at_s, wall_us, own_us, stage_us;
+    int stage;
+    int n;
+    int idx[kSpikeTop];
+    uint32_t us[kSpikeTop];
+};
+Spike g_spike[kSpikes];                   // a ring: the analysis task writes, httpd reads (torn reads are tolerable here)
+std::atomic<uint32_t> g_spike_count{0};
+
+void spike_tasks_init() {  // once per show start: the tasks that exist and may run on core 0 (pinned there or unpinned)
+    constexpr UBaseType_t kMax = 24;
+    TaskStatus_t* st = static_cast<TaskStatus_t*>(heap_caps_malloc(kMax * sizeof(TaskStatus_t), MALLOC_CAP_INTERNAL));
+    if (st == nullptr) return;
+    const UBaseType_t n = uxTaskGetSystemState(st, kMax, nullptr);
+    g_sp_n = 0;
+    for (UBaseType_t i = 0; i < n && g_sp_n < kSpikeTasks; ++i) {
+        if (xTaskGetCoreID(st[i].xHandle) == kDrawCore) continue;
+        g_sp_task[g_sp_n].h = st[i].xHandle;
+        strncpy(g_sp_task[g_sp_n].name, st[i].pcTaskName, sizeof(g_sp_task[g_sp_n].name) - 1);
+        g_sp_task[g_sp_n].name[sizeof(g_sp_task[g_sp_n].name) - 1] = 0;
+        ++g_sp_n;
+    }
+    heap_caps_free(st);
+}
+
+uint64_t task_run_us(TaskHandle_t h) {
+    TaskStatus_t ts;
+    vTaskGetInfo(h, &ts, pdFALSE, eInvalid);
+    return ts.ulRunTimeCounter;
+}
+
+void spike_before() {
+    for (int i = 0; i < g_sp_n; ++i) g_sp_task[i].before = task_run_us(g_sp_task[i].h);
+}
+
+void spike_after(uint32_t wall_us, const prph::Profile& pr) {
+    if (wall_us < kSpikeUs) return;
+    Spike sp = {};
+    sp.at_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+    sp.wall_us = wall_us;
+    sp.stage = -1;
+    for (int st = 0; st < prph::kStageCount; ++st) {
+        if (st == prph::kStFeedTotal || st == prph::kStAnalyseTotal) continue;
+        const uint32_t v = static_cast<uint32_t>(pr.stage[st].last);
+        if (v > sp.stage_us) {
+            sp.stage_us = v;
+            sp.stage = st;
+        }
+    }
+    for (int i = 0; i < g_sp_n; ++i) {
+        const uint64_t now = task_run_us(g_sp_task[i].h);
+        const uint32_t d = static_cast<uint32_t>(now - g_sp_task[i].before);
+        if (g_sp_task[i].h == g_analyse_task) sp.own_us = d;
+        if (d < 100) continue;
+        int k = sp.n < kSpikeTop ? sp.n++ : kSpikeTop - 1;  // keep the kSpikeTop largest, sorted
+        if (k == kSpikeTop - 1 && sp.us[k] >= d && sp.n == kSpikeTop) continue;
+        while (k > 0 && sp.us[k - 1] < d) {
+            sp.us[k] = sp.us[k - 1];
+            sp.idx[k] = sp.idx[k - 1];
+            --k;
+        }
+        sp.us[k] = d;
+        sp.idx[k] = i;
+    }
+    const uint32_t c = g_spike_count.load(std::memory_order_relaxed);
+    g_spike[c % kSpikes] = sp;
+    g_spike_count.store(c + 1, std::memory_order_release);
+}
+
+void spikes_json(JsonW& j) {
+    const uint32_t c = g_spike_count.load(std::memory_order_acquire);
+    j.kv("spikes_total", static_cast<unsigned long>(c));
+    j.kv("spike_us", static_cast<unsigned long>(kSpikeUs));
+    j.arr("spikes");  // the last kSpikes, newest first
+    for (uint32_t k = 0; k < kSpikes && k < c; ++k) {
+        const Spike& sp = g_spike[(c - 1 - k) % kSpikes];
+        j.obj();
+        j.kv("at_s", static_cast<unsigned long>(sp.at_s));
+        j.kv("wall_us", static_cast<unsigned long>(sp.wall_us));
+        j.kv("own_us", static_cast<unsigned long>(sp.own_us));
+        j.kv("stage", prph::Core::stage_name(sp.stage));
+        j.kv("stage_us", static_cast<unsigned long>(sp.stage_us));
+        j.obj("ran");
+        for (int i = 0; i < sp.n; ++i) {
+            if (sp.idx[i] >= 0 && sp.idx[i] < g_sp_n) j.kv(g_sp_task[sp.idx[i]].name, static_cast<unsigned long>(sp.us[i]));
+        }
+        j.end_obj();
+        j.end_obj();
+    }
+    j.end_arr();
+}
+#endif
+
 // ---- analysis task (core 0) ------------------------------------------------------------------------------
 int16_t g_raw[kMaxHop];
 float g_samples[kMaxHop];
@@ -175,6 +286,9 @@ void analyse_task(void*) {
         g_t_analyse.reset();
         for (Timing& t : g_t_stage) t.reset();
         g_prof_reset = false;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+        spike_tasks_init();
+#endif
         TickType_t wake = xTaskGetTickCount();
         while (arbiter::mode() == arbiter::Mode::IdleShow) {
             size_t got = 0;
@@ -187,12 +301,18 @@ void analyse_task(void*) {
             for (size_t i = got; i < hop; ++i) g_raw[i] = 0;
             capture::feed(g_raw, mic_ok ? got : 0);
 
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+            spike_before();
+#endif
             const int64_t t0 = esp_timer_get_time();
             for (size_t i = 0; i < hop; ++i) g_samples[i] = static_cast<float>(g_raw[i]) * (1.0f / 32768.0f);
             core.feed(g_samples, hop);
             core.analyse(g_out);
             const int64_t ready = esp_timer_get_time();
             g_t_analyse.add(static_cast<uint32_t>(ready - t0), static_cast<uint32_t>(hz));
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+            spike_after(static_cast<uint32_t>(ready - t0), core.profile());
+#endif
             if (g_prof_reset.exchange(false)) {
                 for (Timing& t : g_t_stage) t.reset();
             }
@@ -479,6 +599,9 @@ void status_json(JsonW& j) {
     j.kv("gate_open", g_gate_open.load());
     j.kvf("gate_db", g_gate_db.load(), 1);
     j.kv("gate_opens", static_cast<unsigned long>(g_gate_opens.load()));
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    spikes_json(j);
+#endif
     // Core's stages in microseconds: last, avg over the last second of analyses, max since IDLE_SHOW started (or
     // POST /profile/reset). feed_sum/analyse_sum are the per-analysis sums of the stages; feed_total/analyse_total
     // are the spans' own timings, so total minus sum is time lost to preemption.
