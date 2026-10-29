@@ -228,7 +228,8 @@ esp_err_t get_capture(httpd_req_t* req) {
 bool start() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.core_id = 0;
-    cfg.stack_size = 6144;
+    // Measured 2026-10-29: 2,436 B used (/status, /settings, /button); an OTA ran through this size on the unit.
+    cfg.stack_size = 5120;
     cfg.max_uri_handlers = 8;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;  // s; an OTA upload over a slow link

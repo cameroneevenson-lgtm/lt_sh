@@ -917,6 +917,7 @@ inline void hue_sat_value(float r, float g, float b, float& h, float& sat, float
     val = mx;
 }
 
+#if PRPH_GLOW_COLOUR
 // The coloured glow's colour at full value: the hue of the picture around a pixel (each channel blurred with sigma
 // max(1, 0.06 n) px) turned by lean * MELODY_GLOW_LEAN_HUE, saturation at least MELODY_GLOW_SAT_MIN. glow_colours_begin blurs
 // the picture into the scratch (apply_ticks is over, so ring, blur_b and glow_out are free; blur_a holds a channel), then
@@ -961,6 +962,7 @@ GlowColours glow_colours_begin(const float* rgb, int n, float lean, EffectState&
     g.turn = W::MELODY_GLOW_LEAN_HUE * npclip(lean, -1.0f, 1.0f);
     return g;
 }
+#endif
 
 // The bend's signed speed, eased (up positive), and s.glow_motion, 0..1: how fast the pitch moves, eased with an attack and a
 // decay (a bend lights the glow, a held note leaves it dim). Returns the lean, -1..1.
@@ -987,7 +989,9 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     if (!f.melody_glow) {
         s.have_melody_glow = false;
         s.have_glow_x = false;
+#if PRPH_GLOW_COLOUR
         s.have_glow_rgb = false;
+#endif
         s.glow_vel = 0.0f;
         s.have_glow_bend = false;
         s.glow_motion = 0.0f;
@@ -1000,7 +1004,9 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     if (!s.have_melody_glow || s.melody_glow_n != n) {
         for (int i = 0; i < kMaxPixels; ++i) glow[i] = 0.0f;
         s.melody_glow_n = n;
+#if PRPH_GLOW_COLOUR
         s.have_glow_rgb = false;
+#endif
     }
     const float decay = std::exp(-dt / W::MELODY_GLOW_TAIL_S);
     for (int i = 0; i < n; ++i) {
@@ -1027,12 +1033,13 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         s.glow_lit = true;
     }
     const float at = pymin(1.0f - W::MELODY_GLOW_EDGE, pymax(W::MELODY_GLOW_EDGE, 0.5f + W::MELODY_GLOW_REACH * s.glow_waves));
-    const bool colour = s.glow_colour;
-    const float lean = colour ? update_glow_motion(f, dt, s) : 0.0f;
+    const bool colour = PRPH_GLOW_COLOUR && s.glow_colour;  // Core::init refuses it when compiled out
+    [[maybe_unused]] const float lean = colour ? update_glow_motion(f, dt, s) : 0.0f;  // unused without PRPH_GLOW_COLOUR
     const float bright = colour ? W::MELODY_GLOW_MOTION_FLOOR + (1.0f - W::MELODY_GLOW_MOTION_FLOOR) * s.glow_motion : 1.0f;
     if (gate > 0.0f) {
         const float from = s.have_glow_x ? s.glow_x : at;
         const float lo = (at < from) ? at : from, hi = (at < from) ? from : at;  // sorted((from, at))
+#if PRPH_GLOW_COLOUR
         GlowColours fresh{};
         if (colour) {
             if (!s.have_glow_rgb) {
@@ -1041,28 +1048,33 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
             }
             fresh = glow_colours_begin(rgb, n, lean, s);
         }
+#endif
         for (int i = 0; i < n; ++i) {
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
             const float d = off * kInvMelodyGlowSigma;
             float lit = 0.0f;
             if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * gate * bright * gauss(d * d);
+#if PRPH_GLOW_COLOUR
             if (colour && lit >= glow[i]) {  // each pixel of the trail keeps the colour it was lit in
                 fresh.at(i, s.glow_rgb + 3 * i);
             }
+#endif
             glow[i] = npmax(glow[i], lit);
         }
     }
     s.have_melody_glow = true;
     s.glow_x = at;
     s.have_glow_x = gate > 0.0f;
+#if PRPH_GLOW_COLOUR
     if (colour && s.have_glow_rgb) {
         for (int i = 0; i < n; ++i) {
             for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * s.glow_rgb[3 * i + ch];
         }
-    } else {
-        for (int i = 0; i < n; ++i) {
-            for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * W::MELODY_GLOW_COLOUR[ch];
-        }
+        return;
+    }
+#endif
+    for (int i = 0; i < n; ++i) {
+        for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * W::MELODY_GLOW_COLOUR[ch];
     }
 }
 

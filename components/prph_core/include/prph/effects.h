@@ -15,6 +15,13 @@
 #include "prph/features.h"
 #include "prph/inertia.h"
 
+// PRPH_GLOW_COLOUR (compile-time, default 1): 0 leaves the coloured melody glow (Config::melody_glow_colour) out of the
+// build, and with it EffectState's per-pixel trail colour and its blur kernel (3,880 B of Buffers). Core::init then refuses
+// a config that asks for it; the white melody glow is unchanged. The host builds keep it; lt_sh builds with 0 (heap).
+#ifndef PRPH_GLOW_COLOUR
+#define PRPH_GLOW_COLOUR 1
+#endif
+
 namespace prph::effects {
 
 constexpr int kMaxPixels = 288;     // the most pixels render() draws (2 x 144 virtual, or every LED of a 288-LED strip)
@@ -116,8 +123,10 @@ struct EffectState {
     // The coloured melody glow ([wled] melody_glow_colour, set by Core::restart; off: the white glow): each pixel of the
     // trail keeps the colour it was lit in, the bend's eased speed (glow_vel, cents/s) turns the hue, glow_motion brightens it.
     bool glow_colour = false;
+#if PRPH_GLOW_COLOUR
     bool have_glow_rgb = false;
     float glow_rgb[kMaxPixels * 3] = {};
+#endif
     float glow_vel = 0.0f;
     float glow_lean = 0.0f;
     float glow_motion = 0.0f;
@@ -148,9 +157,11 @@ struct EffectState {
     float kernel_step = 0.0f;        // the pixel step the blur kernels were built for (it follows n and mirror; 0: not yet)
     int kernel_r[2] = {0, 0};
     float kernel[2][kMaxKernel] = {};
+#if PRPH_GLOW_COLOUR
     int glow_kernel_n = 0;            // the pixel count the coloured glow's kernel was built for (0: not yet)
     int glow_kernel_r = 0;
     float glow_kernel[kMaxGlowKernel] = {};
+#endif
     float x[kMaxPixels] = {};
     int x_n = 0;                      // the pixel count and the mirror x was laid out for (0: not yet)
     bool x_mirror = false;            // x is V-shaped (mirror): a hit's Gaussian then spans the whole strip

@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: 367daeaafe8f81e8ec02302580e2c2a11f340317
-date:   2026-10-29T11:58:55-04:00
+commit: 6b2adac7ac7f88898026818331905bc6a8db6695
+date:   2026-10-29T13:28:41-04:00
 source: C:\Tools\prph_strk
 
 sha256  file
@@ -12,7 +12,7 @@ c6671683b54d3503cd36472d66e6a6f261dc9451ea327dabae0ec2e86d7b43a0  include/prph/b
 75647f9cc807663594adfc75b9a8d2c49066610ad62082e8500bd1b33e7c8771  include/prph/config.h
 940d72e3666130fe179cb29f061dbef6cc684e7d9a65a78f9883b25b55748628  include/prph/core.h
 e1dfe8bd9d99def115d679d999f88eb43802de589364457ae021c6e2d36bab9b  include/prph/crash_contrast.h
-e01fb159ed1ce8382adb21c045af787bde2839288b7d77ed2645295be1402ca2  include/prph/effects.h
+65437f960cc49a79efc6657019d3fc9d1048c0acb4ec16ee11923f06ab21ef7b  include/prph/effects.h
 da6bad7c21ef3951da9269a6cb8fcc66554d55db61f6f3803c798e89bcd2a46b  include/prph/features.h
 3a4ee66f6532c9b65af74e6906910feeaf25d233a935aa6629c0f1a660e66b05  include/prph/fft.h
 c7e7d3d8c6a10a8ddf7b34ea3d9dde7c8202da64e6ce9c13257aeea80d52b220  include/prph/harmony.h
@@ -30,9 +30,9 @@ a6393da94cdd2899228e355a87e29b867025232bc24d5dbf6820a916e0f68dd2  include/prph/i
 aa66a059dfb7e6c4a795482b3f4e7f42612e28cb054205892855af07b9c18090  prph_constants.h
 8647d22824fb0a40df75579dfa77fe2fbefc2a115ef5973a659455d32d1d0c78  prph_mic_curve.h
 d8ab4f60435c743077767bf82c265ee5e92d3a832ea40dd65cb0c6dfa691a042  src/analyzer.cpp
-e90c4a6a171b1486c4ea79f459f1be4011cda153e260e8175b589a3faaad3955  src/core.cpp
+0aaccb68a67ef2112846fb0d9f1a8919188254a70edb9e272d75c92c948c08bc  src/core.cpp
 a37f86a741944f4efd8e2a99f4ede9777f8c375950a6097a64727753c0f67996  src/crash_contrast.cpp
-439b558817488de12e6e0f01709758ec715f6b66f372574a2ebc99754f084ac9  src/effects.cpp
+09e98ad7bf630b2b50738140ebc7d4c4366a1afef2c41083a2ecf71a7949ad23  src/effects.cpp
 c01da637f5022154fba5ff27157db3ea4d427c86ec1f3b80af5b7878d693483d  src/fft.cpp
 27a02765d3c6a58eedc02bea959eb058f290ce4373113a001bfe6ee30ddcd0d5  src/harmony.cpp
 35625777dfb19273a9711e9d308602ea78c6b8a4b25932eaa87c4638a72d38ab  src/interpolator.cpp

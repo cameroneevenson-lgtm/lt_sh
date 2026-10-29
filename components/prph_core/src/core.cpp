@@ -37,7 +37,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     if (cfg.analysis_hz < 1 || cfg.analysis_hz > 50 || rate % cfg.analysis_hz != 0 || cfg.draw_fps < cfg.analysis_hz ||
         cfg.draw_fps % cfg.analysis_hz != 0 || cfg.n_virtual < 1 || cfg.n_virtual > kMaxVirtual || cfg.n_leds[0] < 0 ||
         cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.wide_window != kWideWindow || cfg.timbre_bands < 1 ||
-        cfg.timbre_bands > kTimbreMaxBands) {
+        cfg.timbre_bands > kTimbreMaxBands || (cfg.melody_glow_colour && !PRPH_GLOW_COLOUR)) {
         buf_ = nullptr;
         return false;
     }

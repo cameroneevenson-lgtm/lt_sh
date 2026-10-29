@@ -31,9 +31,10 @@ const char* TAG = "hy_show";
 constexpr int kAnalyseCore = 0;
 constexpr int kDrawCore = 1;
 // hy_analyse runs Core::init and Core::restart (TimbreMeter::init alone has a ~5.4 KB frame), then the analysis.
-// Measured 2026-10-28: 5.9 KB used (init), 4.5 KB by the draw (render at 100 fps).
-constexpr uint32_t kAnalyseStack = 9216;
-constexpr uint32_t kDrawStack = 7168;
+// Measured 2026-10-29 (prph_core 367daea, 150 fps, lit, gate open, after a restart; /status stack_free_min): hy_analyse
+// 5,944 B used (the same after init alone: init is the peak), hy_draw 4,632 B. Sized to that + 1.7 / 1.5 KB.
+constexpr uint32_t kAnalyseStack = 7680;
+constexpr uint32_t kDrawStack = 6144;
 // hy_analyse above httpd (5, core 0): a /status render at the same priority was time-sliced against the analysis and
 // stretched it by its own length (the 25-30 ms stage maxes, W5 step C). hy_draw stays at 5: core 1's ddp tasks are 6 and 7.
 constexpr UBaseType_t kAnalysePriority = 6;

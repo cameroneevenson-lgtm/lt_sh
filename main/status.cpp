@@ -90,6 +90,7 @@ void tasks_json(JsonW& j) {
         j.kv("core", static_cast<int>(core == tskNO_AFFINITY ? -1 : core));
         j.kv("prio", static_cast<unsigned>(g_tasks[i].uxCurrentPriority));
         j.kv("run_us", static_cast<unsigned long long>(g_tasks[i].ulRunTimeCounter));
+        j.kv("stack_free", static_cast<unsigned long>(g_tasks[i].usStackHighWaterMark));  // bytes never used since boot
         j.end_obj();
     }
     j.end_arr();

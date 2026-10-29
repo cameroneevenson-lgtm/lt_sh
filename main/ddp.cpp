@@ -30,8 +30,10 @@ const char* TAG = "ddp";
 
 constexpr uint16_t kPort = 4048;
 constexpr int kCore = 1;  // core 0 keeps Ethernet, lwIP (CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0) and HTTP
-constexpr uint32_t kRxStack = 4096;
-constexpr uint32_t kLedStack = 4096;
+// Measured 2026-10-29 in PC mode (the tray's show at 200 fps, the guard clamping; /status tasks stack_free): ddp_rx
+// 1,956 B used, ddp_led 1,932 B. Sized to that + 1.1 KB.
+constexpr uint32_t kRxStack = 3072;
+constexpr uint32_t kLedStack = 3072;
 constexpr UBaseType_t kRxPriority = 6;
 constexpr UBaseType_t kLedPriority = 7;  // above ddp_rx: a frame that becomes ready starts transmitting at once
 constexpr int kRecvTimeoutMs = 250;
