@@ -33,7 +33,10 @@ constexpr int kDrawCore = 1;
 // Measured 2026-10-28: 5.9 KB used (init), 4.5 KB by the draw (render at 100 fps).
 constexpr uint32_t kAnalyseStack = 9216;
 constexpr uint32_t kDrawStack = 7168;
-constexpr UBaseType_t kPriority = 5;
+// hy_analyse above httpd (5, core 0): a /status render at the same priority was time-sliced against the analysis and
+// stretched it by its own length (the 25-30 ms stage maxes, W5 step C). hy_draw stays at 5: core 1's ddp tasks are 6 and 7.
+constexpr UBaseType_t kAnalysePriority = 6;
+constexpr UBaseType_t kDrawPriority = 5;
 constexpr int kMaxHop = 882;        // 441 samples at 50 Hz, 882 at 25
 constexpr uint32_t kWaitMs = 2000;  // every park wait times out well under the 5 s task watchdog
 
@@ -539,7 +542,7 @@ bool start() {
     g_init_done = xSemaphoreCreateBinary();
     capture::init();
     if (g_lock == nullptr || g_qlock == nullptr || g_init_done == nullptr ||
-        xTaskCreatePinnedToCore(analyse_task, "hy_analyse", kAnalyseStack, nullptr, kPriority, &g_analyse_task,
+        xTaskCreatePinnedToCore(analyse_task, "hy_analyse", kAnalyseStack, nullptr, kAnalysePriority, &g_analyse_task,
                                 kAnalyseCore) != pdPASS) {
         ESP_LOGE(TAG, "the analysis task could not be created");
         return false;
@@ -551,7 +554,7 @@ bool start() {
                  g_cfg.analysis_hz, g_cfg.draw_fps, g_cfg.n_virtual, g_cfg.n_leds[0], g_cfg.n_leds[1]);
         return false;
     }
-    if (xTaskCreatePinnedToCore(draw_task, "hy_draw", kDrawStack, nullptr, kPriority, &g_draw_task, kDrawCore) !=
+    if (xTaskCreatePinnedToCore(draw_task, "hy_draw", kDrawStack, nullptr, kDrawPriority, &g_draw_task, kDrawCore) !=
         pdPASS) {
         ESP_LOGE(TAG, "the draw task could not be created");
         return false;
