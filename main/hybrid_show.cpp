@@ -126,7 +126,7 @@ constexpr int kProfAnalyseSum = prph::kStageCount + 1;
 constexpr int kProfRows = prph::kStageCount + 2;
 Timing g_t_stage[kProfRows];
 std::atomic<bool> g_prof_reset{false};  // POST /profile/reset: honoured by the analysis task, which owns the Timings
-std::atomic<uint32_t> g_draw_late{0};     // the draw task woke after its slot (xTaskDelayUntil)
+std::atomic<uint32_t> g_draw_late{0};     // iterations that overran the period (the next wake was already due)
 std::atomic<uint32_t> g_draw_skipped{0};  // show-time slots never drawn (the clock moved on by more than one)
 std::atomic<uint32_t> g_draw_waited{0};   // wakes whose due slot was past the latest analysis's (clamped to it)
 std::atomic<uint32_t> g_draw_held{0};     // wakes with no new slot (the analysis clock had not moved on): no frame sent
@@ -301,6 +301,26 @@ bool render_slot(int64_t now_us, uint32_t gen, int64_t& k_prev, uint8_t* grb) {
     return drawn;
 }
 
+// The wait between two draw iterations. The next wake is one period after this one, on the draw grid. If that time has
+// already passed (the iteration overran the period: a late draw), the next wake is the next tick instead, so the task
+// always blocks at least until the next tick, every iteration: IDLE1 (which feeds the task watchdog) always gets core 1,
+// and the next frame is rendered for the slot due at that wake, not for the one the overrun belonged to (draw_skipped
+// counts the slots in between). The absolute grid alone did neither: after an overrun, xTaskDelayUntil kept the old
+// grid, so every later call returned at once until the accumulated deficit had been paid back at (period - body) per
+// iteration, each rendering a stale slot; with the body near the period that took tens of seconds of core 1 flat out
+// (measured 2026-10-29: a 26 s run of 2,611 wakes without a block, IDLE1 at 9 %, task_wdt). Returns whether the task
+// actually blocked (false only if the tick advanced between the two reads: counted late as well).
+bool wait_next_wake(TickType_t& wake, TickType_t period) {
+    const TickType_t now = xTaskGetTickCount();
+    TickType_t next = wake + period;
+    bool late = static_cast<int32_t>(next - now) <= 0;
+    if (late) next = now + 1;
+    const bool delayed = xTaskDelayUntil(&wake, next - wake) == pdTRUE;  // wake = next
+    if (!delayed) late = true;
+    if (late) g_draw_late.fetch_add(1, std::memory_order_relaxed);
+    return delayed;
+}
+
 void draw_task(void*) {
     xSemaphoreTake(g_init_done, portMAX_DELAY);  // given back below for start()
     xSemaphoreGive(g_init_done);
@@ -367,7 +387,7 @@ void draw_task(void*) {
                 sec_frames = 0;
                 sec_start = now;
             }
-            if (xTaskDelayUntil(&wake, period) == pdFALSE) g_draw_late.fetch_add(1, std::memory_order_relaxed);
+            wait_next_wake(wake, period);
             esp_task_wdt_reset();
         }
         g_drawing = false;
