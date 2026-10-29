@@ -1,0 +1,17 @@
+# Hot prph_core code in IRAM instead of the flash cache (W5 step 2). Same bits, only where they are linked: the analysis
+# (core 0) and the draw (core 1) no longer fight over the one flash cache for these objects' instructions.
+# Hottest first (per-stage /status timings); core.o (11 KB: feed, gate, the analyse sequence) does not fit with 8 KB spare.
+# Constants and rodata stay in flash. Check: build_hybrid/lt_sh.map, symbols under .iram0.text from libprph_core.a.
+[mapping:prph_core_hot]
+archive: libprph_core.a
+entries:
+    fft (noflash_text)
+    analyzer (noflash_text)
+    wide_hits (noflash_text)
+    timbre (noflash_text)
+    pitch (noflash_text)
+    ticks (noflash_text)
+    effects (noflash_text)
+    output (noflash_text)
+    onset (noflash_text)
+    crash_contrast (noflash_text)

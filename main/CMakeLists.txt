@@ -2,6 +2,7 @@ idf_component_register(
     SRCS app_main.cpp settings.cpp heapmark.cpp net.cpp mic.cpp capture.cpp leds.cpp show.cpp http.cpp ota.cpp
          status.cpp bench.cpp ddp.cpp arbiter.cpp button.cpp hybrid_show.cpp
     INCLUDE_DIRS .
+    LDFRAGMENTS linker.lf
     REQUIRES prph_core esp_eth esp_netif esp_event esp_http_server app_update esp_app_format nvs_flash
              esp_driver_i2s esp_driver_rmt esp_driver_gpio esp_timer heap esp_rom lwip)
 
