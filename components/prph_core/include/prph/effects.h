@@ -111,6 +111,8 @@ struct EffectState {
     float melody_glow[kMaxPixels] = {};
     bool have_glow_x = false;
     float glow_x = 0.0f;
+    float glow_waves = 0.0f;         // the glow's own place: the line's note and bend in waves, eased (not scaled by the lead)
+    bool glow_lit = false;           // the glow was lit last frame (it snaps to its place when it comes on, and holds while off)
     // The coloured melody glow ([wled] melody_glow_colour, set by Core::restart; off: the white glow): each pixel of the
     // trail keeps the colour it was lit in, the bend's eased speed (glow_vel, cents/s) turns the hue, glow_motion brightens it.
     bool glow_colour = false;

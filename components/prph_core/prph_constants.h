@@ -426,7 +426,7 @@ constexpr float WALK_FADE_S = 2.0f;
 constexpr float WALK_RISE_S = 0.3f;
 }  // namespace prph::bass_walk
 
-// ---- melody (prph_strk/melody.py): 27 constants
+// ---- melody (prph_strk/melody.py): 32 constants
 namespace prph::melody {
 constexpr bool MELODY = false;
 constexpr int MEL_WINDOW = 4096;
@@ -460,6 +460,11 @@ constexpr float MEL_RELAX_S = 0.2f;
 constexpr float MEL_DECAY_DB = 3.0f;
 constexpr float MEL_RISE_S = 0.3f;
 constexpr float MEL_FADE_S = 1.0f;
+constexpr float MEL_PRESENT_CLEAR = 0.3f;
+constexpr float MEL_PRESENT_ON_S = 0.1f;
+constexpr float MEL_PRESENT_HOLD_S = 0.25f;
+constexpr float MEL_PRESENT_RISE_S = 0.05f;
+constexpr float MEL_PRESENT_FADE_S = 0.3f;
 }  // namespace prph::melody
 
 // ---- wide_hits (prph_strk/wide_hits.py): 26 constants
@@ -493,7 +498,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 197 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 198 constants
 namespace prph::wled_effects {
 constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CALM_FLOOR = 0.1f;
@@ -527,6 +532,7 @@ constexpr float MELODY_GLOW_TAIL_S = 0.3f;
 constexpr float MELODY_GLOW_LEVEL = 0.8f;
 // wled_effects.MELODY_GLOW_COLOUR: tuple of 3 floats
 inline constexpr float MELODY_GLOW_COLOUR[3] = {1.0f, 0.85f, 0.6f};
+constexpr float MELODY_PRESENT_FLOOR = 0.5f;
 constexpr float MELODY_GLOW_LOCAL_SIGMA = 0.06f;
 constexpr float MELODY_GLOW_SAT_MIN = 0.55f;
 constexpr float MELODY_GLOW_LEAN_HUE = 0.12f;

@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: e26c4527f7843fcc808e1ee24e1d3f061070ee52
-date:   2026-10-29T06:58:36-04:00
+commit: f126365ec584ecbae33ae2deebd620020334c59b
+date:   2026-10-29T07:37:27-04:00
 source: C:\Tools\prph_strk
 
 sha256  file
@@ -12,7 +12,7 @@ c6671683b54d3503cd36472d66e6a6f261dc9451ea327dabae0ec2e86d7b43a0  include/prph/b
 75647f9cc807663594adfc75b9a8d2c49066610ad62082e8500bd1b33e7c8771  include/prph/config.h
 940d72e3666130fe179cb29f061dbef6cc684e7d9a65a78f9883b25b55748628  include/prph/core.h
 e1dfe8bd9d99def115d679d999f88eb43802de589364457ae021c6e2d36bab9b  include/prph/crash_contrast.h
-37fbfe88927142849a2e69fbca145269b4f8aebb194ee3242bf29f4d3a7b8fa2  include/prph/effects.h
+b58c98ae77af19e77654a5aa988b1d7cf30aae4b122f5532c20e246e184e3f6a  include/prph/effects.h
 da6bad7c21ef3951da9269a6cb8fcc66554d55db61f6f3803c798e89bcd2a46b  include/prph/features.h
 cd7790667a5b1d430c428da6bac29f1a27aee368909915b6d2f714d4640e71f4  include/prph/fft.h
 c7e7d3d8c6a10a8ddf7b34ea3d9dde7c8202da64e6ce9c13257aeea80d52b220  include/prph/harmony.h
@@ -27,12 +27,12 @@ a6393da94cdd2899228e355a87e29b867025232bc24d5dbf6820a916e0f68dd2  include/prph/i
 2025ee1b78af0c1aefb272f8733c287f8f1917fb863666a9ee60744e41f99091  include/prph/ticks.h
 5d14c32662e1821c6fd2f308afa21f33ec78ea04424222e428a75ea23f23bf43  include/prph/timbre.h
 0109ba5d971eec2856effa83c2ff1e9499e3e8f2368e4eda68dfc329f20109a7  include/prph/wide_hits.h
-eb96d01141db2c6cc400853ecbcf841b33a2eeb4b0423e66606217ff1a48c272  prph_constants.h
+aa66a059dfb7e6c4a795482b3f4e7f42612e28cb054205892855af07b9c18090  prph_constants.h
 8647d22824fb0a40df75579dfa77fe2fbefc2a115ef5973a659455d32d1d0c78  prph_mic_curve.h
 d8ab4f60435c743077767bf82c265ee5e92d3a832ea40dd65cb0c6dfa691a042  src/analyzer.cpp
 2a3ae5e4e1b0a66fa8b592193c8802f981ce05eceaa2c69e90b5029ad9218b4b  src/core.cpp
 a37f86a741944f4efd8e2a99f4ede9777f8c375950a6097a64727753c0f67996  src/crash_contrast.cpp
-791ef718bd29d3260bb960177f6c7652f536579c227e13f578936fe727d02389  src/effects.cpp
+3ffd27ff74083d8ed960adf4cb3a585529e747b2ee4cdb588e44d9aaf9b06874  src/effects.cpp
 ce292b6fd3d40875afda3bbcd97c914f792165c3fc29859e0f1fd201533ea44a  src/fft.cpp
 27a02765d3c6a58eedc02bea959eb058f290ce4373113a001bfe6ee30ddcd0d5  src/harmony.cpp
 35625777dfb19273a9711e9d308602ea78c6b8a4b25932eaa87c4638a72d38ab  src/interpolator.cpp

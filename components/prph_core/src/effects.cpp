@@ -875,6 +875,8 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         s.glow_vel = 0.0f;
         s.have_glow_bend = false;
         s.glow_motion = 0.0f;
+        s.glow_waves = 0.0f;
+        s.glow_lit = false;
         return;
     }
     float* glow = s.melody_glow;
@@ -889,12 +891,30 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         glow[i] *= decay;
         if (glow[i] < kGlowFlush) glow[i] = 0.0f;
     }
-    const float at = pymin(1.0f - W::MELODY_GLOW_EDGE, pymax(W::MELODY_GLOW_EDGE, 0.5f + W::MELODY_GLOW_REACH * s.melody_waves));
     const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_YIELD_FROM, W::MELODY_YIELD_FULL));
+    // The glow's gate is max(lead, MELODY_PRESENT_FLOOR * present); Features.melody_present is PC-only (the device has no
+    // such field), so present is 0 here and the gate is the lead.
+    const float present = 0.0f;
+    const float gate = pymax(lead, W::MELODY_PRESENT_FLOOR * clip01(present));
+    float place;
+    if (f.melody_pin) {
+        place = W::MELODY_WAVES_PER_SEMITONE * finite(f.melody_note) + W::MELODY_BEND_WAVES_PER_SEMITONE * finite(f.melody_bend);
+    } else {
+        place = W::MELODY_WAVES_PER_SEMITONE * finite(f.melody);
+    }
+    if (gate <= 0.0f) {  // dark: hold the place, and come back on at it
+        s.glow_lit = false;
+    } else if (s.glow_lit) {
+        s.glow_waves += (place - s.glow_waves) * ease(dt, W::MELODY_GLIDE_S);
+    } else {
+        s.glow_waves = place;
+        s.glow_lit = true;
+    }
+    const float at = pymin(1.0f - W::MELODY_GLOW_EDGE, pymax(W::MELODY_GLOW_EDGE, 0.5f + W::MELODY_GLOW_REACH * s.glow_waves));
     const bool colour = s.glow_colour;
     const float lean = colour ? update_glow_motion(f, dt, s) : 0.0f;
     const float bright = colour ? W::MELODY_GLOW_MOTION_FLOOR + (1.0f - W::MELODY_GLOW_MOTION_FLOOR) * s.glow_motion : 1.0f;
-    if (lead > 0.0f) {
+    if (gate > 0.0f) {
         const float from = s.have_glow_x ? s.glow_x : at;
         const float lo = (at < from) ? at : from, hi = (at < from) ? from : at;  // sorted((from, at))
         GlowColours fresh{};
@@ -909,7 +929,7 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
             const float d = off / W::MELODY_GLOW_SIGMA;
             float lit = 0.0f;
-            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * lead * bright * std::exp(-0.5f * (d * d));
+            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * gate * bright * std::exp(-0.5f * (d * d));
             if (colour && lit >= glow[i]) {  // each pixel of the trail keeps the colour it was lit in
                 fresh.at(i, s.glow_rgb + 3 * i);
             }
@@ -918,7 +938,7 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     }
     s.have_melody_glow = true;
     s.glow_x = at;
-    s.have_glow_x = true;
+    s.have_glow_x = gate > 0.0f;
     if (colour && s.have_glow_rgb) {
         for (int i = 0; i < n; ++i) {
             for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] += glow[i] * s.glow_rgb[3 * i + ch];
