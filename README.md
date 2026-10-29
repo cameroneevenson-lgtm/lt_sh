@@ -146,12 +146,20 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
   at boot. `draw_fps` must be a multiple of the analysis rate (50).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
+- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). Polling `/status` steals time from `hy_analyse` (same priority): poll sparingly while profiling.
 - **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
   button task). `/status` `hybrid`: `mode`, `idle_show`, `presses`, `last_nonblack_ms_ago`, `transitions`, `button`,
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-28 late night): `dist/lt_sh_cb8e093c15_hybrid.bin`** (595,936 B, prph_core `249e67c`), flashed
+**Last good (2026-10-29): `dist/lt_sh_af2f024a83_hybrid.bin`** (604,432 B, prph_core `e26c452`: `kMaxLeds` 360, per-stage
+timing), flashed over `/ota`, valid on every boot; the on-device show has NOT been run on it yet (the profiling run is next).
+It adds `/status` `hybrid.show.stages_us` (per Core stage: last, 1 s avg, max since IDLE_SHOW or `POST /profile/reset`;
+`feed_sum`/`analyse_sum` beside the spans' own `feed total`/`analyse total`). Boot heap free 154,808 (largest 110,592);
+after boot 27,248 free (largest 25,600), 10 KB less than below: Core and Buffers grew. Previous image kept as
+`dist/known_good/lt_sh_cb8e093c15_hybrid_RUNNING_BEFORE_PROFILE.bin`.
+
+Before that (2026-10-28 late night): `dist/lt_sh_cb8e093c15_hybrid.bin` (595,936 B, prph_core `249e67c`), flashed
 over `/ota`, valid on every boot. Measured on the unit:
 - RAM: boot heap free 156,376 B (largest 110,592); after boot 37,368 free (largest 34,816); with the show running
   32,208 free, minimum 25,828, largest 31,744. Static DRAM 150,768 of 180,736 B.
