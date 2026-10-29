@@ -148,15 +148,50 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
   at boot. `draw_fps` must be a multiple of the analysis rate (50).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
-- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 draw iterations over 10 ms, each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
-- **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`/`sinf`/`cosf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction; `effects.cpp`'s per-pixel loops call these about a thousand times a frame) and esp-dsp's kernel are linked into IRAM; FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
-- **esp-dsp** (`CONFIG_PRPH_FFT_ESPDSP`, `main/idf_component.yml` pins `espressif/esp-dsp` 1.8.2, fetched into `managed_components/` at build time): prph_core is compiled with `PRPH_FFT_BACKEND=1`, so `RealFft` hands its N/2-point complex transform to `dsps_fft2r_fc32_ae32` (`main/fft_backend.cpp`, a caller-owned 4 KB twiddle table) and keeps its pack, real split and layout. **The device's bins therefore no longer match the host bit for bit** (float rounding of another operation order, 2e-7 of the largest bin); `fft_check` runs both backends on fixed signals at boot (`/status` `fft_check`: µs per transform and the largest difference, tolerance 1e-5 of the largest bin).
+- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
+- **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction) and esp-dsp's kernel are linked into IRAM (since prph_core 367daea, W6, `sinf`/`cosf`/`floorf` run per frame, not per pixel, and are back in flash); FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
+- **esp-dsp** (every build; `main/idf_component.yml` pins `espressif/esp-dsp` 1.8.2, fetched into `managed_components/` at build time): prph_core is compiled with `PRPH_FFT_BACKEND=1`, so `RealFft` hands its N/2-point complex transform to `dsps_fft2r_fc32_ae32` (`main/fft_backend.cpp`, a caller-owned 4 KB twiddle table) and keeps its pack, real split and layout. The bins differ from the host's butterfly by float rounding (2e-7 of the largest bin; the device need not match the PC bit for bit); `fft_check` runs both backends on fixed signals at boot, before any show, and builds the twiddle table (`/status` `fft_check`: µs per transform and the largest difference, tolerance 1e-5 of the largest bin).
+- **`render_check`** (`main/render_check.cpp`, at boot after `fft_check`, `/status` `render_check`): a fixed loud passage (`main/render_check_features.h`: 50 draws of 288 px, 28 ticks, mood 0.45 with the shadows' offsets on) through `effects::render`, which reads its Gaussians from prph_core's 513-float table, against the host's last frame with an exact `gauss()` (`main/render_check_ref.h`, written by `tools/render_check_ref.sh` in WSL from the vendored core; regenerate it after a re-vendor that touches `effects.cpp`): `max_diff` against `tolerance` 5e-4, `us_loud` the last draw's render time.
 - **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
   button task). `/status` `hybrid`: `mode`, `idle_show`, `presses`, `last_nonblack_ms_ago`, `transitions`, `button`,
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29, W5): `dist/lt_sh_23075085f7_hybrid.bin`** (635,184 B, prph_core `6ce2894`, esp-dsp 1.8.2),
+**Last good (2026-10-29, W6): `dist/lt_sh_0cb6c641ca_hybrid.bin`** (644,592 B, prph_core `367daea`: the render's
+Gaussian table, hoists and reciprocals, exact output fast paths; esp-dsp 1.8.2 in every build), flashed over `/ota`,
+valid on every boot, `render_check` ok (max |diff| 9.10e-5 against the exact host frame, tolerance 5e-4; the loud 28-tick
+test draw renders in 2.9 ms), `fft_check` ok. Left dark, `idle_show` 0, **`draw_fps` 150** in NVS. With music near the
+mic (gate open every minute): 150 fps late 0.04 %, draw 4.5 ms CPU per frame / 6.5 ms max, analysis 12.3 ms per
+analysis / 16.3 ms max, heap 17.3 K free / 10.9 K minimum, IDLE1 32 %. IRAM 120,775 B used, 10,297 free (sinf/cosf/
+floorf back in flash); static DRAM 167,272 of 180,736 B (the table is 2,052 B of `.bss`, so the heap is about 2 KB
+lower than W5's). The W5 image it replaced: `dist/lt_sh_23075085f7_hybrid.bin`.
+
+W6 (2026-10-29), 5-minute lit runs, brightness 0.35, numbers m1 -> m5 (240 s) from `/status` once a minute: drawn frames
+and late iterations are deltas, CPU per frame is `hy_draw`'s / `hy_analyse`'s run-time delta over the frames (the whole
+iteration: lock, begin, render, transmit wait), max since the show started, heap `min_free` since boot. Two conditions,
+each run back to back on both images: room sound with no music (the gate shut in every minute), and music played near
+the mic (gate open every minute, `gate_db` +1.6 .. +20.8). At 150 fps the draw task wakes every 6 ms for a 6.7 ms
+slot, so about one wake in ten finds no new slot (`held`, not late).
+
+| run | image | fps | drawn/s | late (of iterations) | draw CPU / max ms | analysis CPU / max ms | heap free / min | IDLE1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| room sound, no music, gate open 4 of 5 min (earlier) | `23075085f7` | 100 | 97.5 | 5,861 (25.1 %) | 7.9 / 18.3 | 10.9 / 16.6 | 19.3 K / 12.9 K | 23 % |
+| room sound, no music, gate shut | `23075085f7` | 100 | 99.6 | 641 (2.67 %) | 5.8 / 16.2 | 9.0 / 13.9 | 19.2 K / 12.9 K | 42 % |
+| room sound, no music, gate shut | `06ca03ad28` (= W6) | 100 | 100.0 | 0 | 2.7 / 6.5 | 8.9 / 14.4 | 17.4 K / 11.0 K | 72 % |
+| **music**, gate open | `23075085f7` | 100 | 97.9 | 4,777 (20.3 %) | 8.2 / 14.6 | 12.3 / 16.6 | 19.3 K / 14.4 K | 19 % |
+| **music**, gate open | **`0cb6c641ca`** | 100 | 100.0 | **0** | **4.5 / 6.3** | 12.1 / 16.1 | 17.3 K / 12.5 K | 54 % |
+| **music**, gate open | **`0cb6c641ca`** | **150** | 150.0 | **17 (0.04 %)** | **4.5 / 6.5** | 12.3 / 16.3 | 17.3 K / 10.9 K | 32 % |
+
+The event recorder's draw segments (lock, begin, render, transmit wait, µs): before, with music, 798 draws over 10 ms
+in 4 minutes, each [5, 65-71, 9,900-10,400, 31-131] at mood 0.63 / loud 0.79 with 0-4 ticks (the base pixel pass with
+the shadows' offsets: the render segment is the whole cost; the 130 µs waits are `ddp_rx`/`emac_rx` on core 1); after,
+at 100 fps none over 10 ms (the render segment's 1 s mean 4.2-4.6 ms); at 150 fps 3 over the 6 ms period in 4 minutes,
+render 5.6-6.5 ms on crash frames (crash 1.0, loud 0.79), one with `emac_rx` 2.3 ms beside it. Not measured on the
+unit: a 28-tick passage under music (the content heard had 0-4 ticks); `render_check`'s 2.9 ms for 28 ticks stands in.
+Heap `min_free` is under the plan's 14 KB bar on the W6 image (10.9-12.5 K, from a dip at minute 1-2 of each show
+start, as on W5's image at 12.9-14.4 K): the table's 2 KB; a 257-entry table (1 KB) is prph_core's option if it matters.
+
+Before that, W5's last good (2026-10-29): `dist/lt_sh_23075085f7_hybrid.bin` (635,184 B, prph_core `6ce2894`, esp-dsp 1.8.2),
 flashed over `/ota`, valid on every boot; the unit was left on it, dark, `idle_show` 0. Its 10-minute lit profile is the
 W5 table's last row: analysis 11.8 ms avg / 17.5 ms max (gate open throughout), draw 6.5 / 12.8 ms, 102 late and 51
 skipped of 60,374 frames, 0 queue drops, heap 19.4 KB free / 14.5 KB minimum, IDLE1 33 % and IDLE0 38 % of their cores,
