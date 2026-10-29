@@ -122,7 +122,9 @@ void Core::restart() {
     b.effects.inertia = cfg_.inertia;
     b.effects.interlace = cfg_.inertia;
     b.effects.glow_colour = cfg_.melody_glow_colour;
+    b.effects.white_soft = cfg_.white_soft;
     b.dither.reset();
+    b.dither.lock = cfg_.dither_lock;
     renew(b.limiter);
     b.limiter.max_ma = cfg_.max_ma;
     b.limiter.ma_per_led = cfg_.ma_per_led;

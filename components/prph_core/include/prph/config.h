@@ -20,6 +20,7 @@ struct Config {
     float gain = 1.0f;                // linear, on the float samples (device: MIC_GAIN from prph_mic_curve.h)
     bool melody_glow = false;
     bool melody_glow_colour = false;  // experimental, needs melody_glow: the glow takes the strip's hue around it, leaning with the bend
+    bool white_soft = false;          // [wled] white_soft: the final composite's white soft-clipped above a knee
     bool colour_clock = false;
     bool mic_curve = false;           // multiply the three magnitude spectra by prph_mic_curve.h (main, pitch, wide hits)
     int timbre_bands = 96;            // the timbre's medians on this many log bands (the profile's TIMBRE_BANDS; 1..128)
@@ -29,6 +30,7 @@ struct Config {
     bool inertia = false;     // the drawing's springs, and (with it) the interlaced wide hit: EffectState inertia + interlace
     bool swarm = false;       // sparks on locked beats
     bool dither = false;      // temporal dither of the 8-bit output
+    bool dither_lock = false; // ... a pixel's three channels stepping together (output::Dither::lock)
     float brightness = 1.0f;  // 0..1, applied before the dither and the limiter
     bool wide_hits = true;    // the wideband hit detector (WideHits)
     int wide_window = 512;    // its FFT length in samples: 512 only (the device FFT is radix-2); the PC's is 463 at 22.05 kHz

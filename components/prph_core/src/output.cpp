@@ -29,6 +29,7 @@ constexpr double kPhi = 0.6180339887498949;
 constexpr double kPhiChannel = 0.7548776662466927;
 static_assert(static_cast<float>(kPhi) == wled_output::DITHER_PHI, "DITHER_PHI drifted from the generated header");
 static_assert(static_cast<float>(kPhiChannel) == wled_output::DITHER_PHI_CHANNEL, "DITHER_PHI_CHANNEL drifted");
+static_assert(Dither::kLockStep == 2654435769u && Dither::kLockPixel == 3242174889u, "the locked dither's steps (wled_output)");
 
 // The gamma curve, float, at v in 0..1: the table linear-interpolated at kGammaSteps v (unrounded, 0..255 units).
 float gamma_float(const float* table, float v) {
@@ -131,11 +132,16 @@ void make_gamma_table(float gamma, float* table) {
 
 void Dither::reset() {
     channels = 0;
+    phase = 0;
     for (float& r : residual) r = 0.0f;
 }
 
 void Dither::apply(const float* v_in, int n, uint8_t* out) {
     if (n <= 0 || n > kMaxChannels) return;
+    if (lock) {
+        apply_locked(v_in, n, out);
+        return;
+    }
     if (channels != n) {
         // _phase_pattern: a fixed, blue-noise-like start residual in [-0.5, 0.5) per pixel and channel
         for (int k = 0; k < n; ++k) {
@@ -166,13 +172,70 @@ void Dither::apply(const float* v_in, int n, uint8_t* out) {
     }
 }
 
+// The locked dither (wled_output.Dither._apply_locked / relock): one threshold per pixel and frame in 32-bit fixed point,
+// integer arithmetic, so the decisions are the Python's bit for bit wherever the float values agree. Nothing is carried
+// but the phase.
+void Dither::apply_locked(const float* v_in, int n, uint8_t* out) {
+    if (channels != n) {  // a new strip: the phase from the start
+        phase = 0;
+        channels = n;
+    }
+    constexpr float floor_ = wled_output::DITHER_LOCK_FLOOR;
+    for (int p = 0; p + 2 < n; p += 3) {
+        float v[3];
+        for (int c = 0; c < 3; ++c) v[c] = clampf(v_in[p + c], 0.0f, 255.0f);
+        const bool rounded = v[0] < floor_ && v[1] < floor_ && v[2] < floor_;
+        const uint32_t theta = static_cast<uint32_t>(p / 3) * kLockPixel + phase;  // mod 2^32
+        for (int c = 0; c < 3; ++c) {
+            const float base = fast_floor(v[c]);
+            out[p + c] = static_cast<uint8_t>(rounded ? fast_floor(v[c] + 0.5f)
+                                                      : base + (lock_frac(v[c], base) > theta ? 1.0f : 0.0f));
+        }
+    }
+    phase += kLockStep;
+}
+
 void Dither::lowered(const uint8_t* mark, const float* v, int n) {
-    if (channels != n) return;
+    if (lock || channels != n) return;  // locked: relock carried it
     for (int k = 0; k < n; ++k) {
         if (!(mark[k] & 1u)) continue;
         const float lim =
             v[k] < wled_output::DITHER_LOW ? wled_output::DITHER_LOW_RESIDUAL : wled_output::DITHER_RESIDUAL;
         residual[k] = clampf(residual[k] + 1.0f, -lim, lim);
+    }
+}
+
+void Dither::relock(uint8_t* out, uint8_t* mark, const float* v, int n) const {
+    if (!lock || channels != n) return;
+    constexpr float floor_ = wled_output::DITHER_LOCK_FLOOR;
+    const uint32_t made = phase - kLockStep;  // the frame apply() just made
+    for (int p = 0; p + 2 < n; p += 3) {
+        float vc[3], base[3];
+        uint32_t frac[3];
+        bool hit = false;
+        uint32_t raised = 0;  // the largest fraction lowered
+        for (int c = 0; c < 3; ++c) {
+            vc[c] = clampf(v[p + c], 0.0f, 255.0f);
+            base[c] = fast_floor(vc[c]);
+            frac[c] = lock_frac(vc[c], base[c]);
+            if (mark[p + c] & 1u) {
+                if (!hit || frac[c] > raised) raised = frac[c];
+                hit = true;
+            }
+        }
+        if (!hit) continue;
+        const bool rounded = vc[0] < floor_ && vc[1] < floor_ && vc[2] < floor_;
+        uint32_t theta = raised;
+        if (!rounded) {
+            const uint32_t was = static_cast<uint32_t>(p / 3) * kLockPixel + made;
+            if (was > theta) theta = was;
+        }
+        for (int c = 0; c < 3; ++c) {
+            if (frac[c] <= theta && static_cast<float>(out[p + c]) > base[c]) {  // the cap: base + (frac > theta)
+                out[p + c] = static_cast<uint8_t>(base[c]);
+                mark[p + c] |= 1u;
+            }
+        }
     }
 }
 
@@ -242,7 +305,10 @@ void within_budget(uint8_t* out, const float* v, int n, float max_ma, float ma_p
         }
         excess -= take;
     }
-    if (dither != nullptr) dither->lowered(mark, v, n);
+    if (dither != nullptr) {
+        dither->relock(out, mark, v, n);  // locked: a pixel's channels go down together, and it owes the level
+        dither->lowered(mark, v, n);      // unlocked: the residual carries it
+    }
 }
 
 // -- finish --------------------------------------------------------------------------------------------------------

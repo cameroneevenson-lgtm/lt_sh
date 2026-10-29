@@ -123,6 +123,8 @@ struct EffectState {
     // The coloured melody glow ([wled] melody_glow_colour, set by Core::restart; off: the white glow): each pixel of the
     // trail keeps the colour it was lit in, the bend's eased speed (glow_vel, cents/s) turns the hue, glow_motion brightens it.
     bool glow_colour = false;
+    // [wled] white_soft (set by Core::restart; off): the final composite's white, min(r,g,b), is bent toward a ceiling above a knee.
+    bool white_soft = false;
 #if PRPH_GLOW_COLOUR
     bool have_glow_rgb = false;
     float glow_rgb[kMaxPixels * 3] = {};

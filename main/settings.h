@@ -39,6 +39,7 @@ struct Settings {
     float brightness;      // the show's brightness 0..1 (NVS bright; default 0.35, the PC's [wled] brightness)
     bool silence_gate;     // prph_core's silence gate (NVS gate; default on: the device's mic hears the room)
     bool dither;           // prph_core's temporal dither (NVS dither; default on: the PC's live look)
+    bool dither_lock;      // channel-locked dither (NVS dlock; default on); only matters while dither is on
 };
 
 const Pins& pins();
@@ -52,9 +53,9 @@ int settings_from_nvs();
 // Persists the standing idle_show choice (NVS u8 "idle_show") and updates settings(). Called from the button task.
 bool settings_save_idle_show(bool on);
 // Persists draw_fps (NVS i32 "draw_fps"), brightness (u32 bits "bright"), the silence gate (u8 "gate") and dither
-// (u8 "dither"), each only when given (< 0 = leave it); the values must already be checked with settings_valid_*().
+// (u8 "dither") and dither_lock (u8 "dlock"), each only when given (< 0 = leave it); the values must already be checked with settings_valid_*().
 // Read at the next boot only: the core is configured once (POST /settings restarts the unit).
-bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither);
+bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither, int dither_lock);
 bool settings_valid_draw_fps(int fps);
 bool settings_valid_brightness(float b);
 

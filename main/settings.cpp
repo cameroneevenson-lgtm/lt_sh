@@ -48,6 +48,7 @@ Settings make_defaults() {
     s.brightness = 0.35f;  // the PC's live look ([wled] brightness = 0.35)
     s.silence_gate = true;
     s.dither = true;  // the PC's live look
+    s.dither_lock = true;  // channel-locked dither ([wled] dither_lock)
     return s;
 }
 
@@ -116,6 +117,7 @@ void settings_load() {
         get_float(h, "bright", 0.0f, 1.0f, s.brightness);
         get_bool(h, "gate", s.silence_gate);
         get_bool(h, "dither", s.dither);
+        get_bool(h, "dlock", s.dither_lock);
         nvs_close(h);
     }  // no namespace yet = all defaults
     if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 50;
@@ -150,7 +152,7 @@ bool settings_valid_draw_fps(int fps) { return fps >= 10 && fps <= 200 && fps % 
 
 bool settings_valid_brightness(float b) { return b >= 0.0f && b <= 1.0f; }
 
-bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither) {
+bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither, int dither_lock) {
     nvs_handle_t h;
     esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
     const bool opened = err == ESP_OK;
@@ -162,6 +164,7 @@ bool settings_save_show(int draw_fps, float brightness, int silence_gate, int di
     }
     if (err == ESP_OK && silence_gate >= 0) err = nvs_set_u8(h, "gate", silence_gate ? 1 : 0);
     if (err == ESP_OK && dither >= 0) err = nvs_set_u8(h, "dither", dither ? 1 : 0);
+    if (err == ESP_OK && dither_lock >= 0) err = nvs_set_u8(h, "dlock", dither_lock ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
     if (opened) nvs_close(h);
     if (err != ESP_OK) ESP_LOGE(TAG, "show settings not saved to NVS: %s", esp_err_to_name(err));
@@ -191,6 +194,8 @@ prph::Config core_config() {
     c.inertia = true;  // springs, and with them the interlaced wide hit
     c.swarm = false;   // the PC default
     c.dither = s.dither;  // NVS dither, default on
+    c.dither_lock = s.dither_lock;  // NVS dlock, default on: R, G, B step together
+    c.white_soft = true;  // soft clip on white flashes ([wled] white_soft), fixed on
     c.brightness = s.brightness;
     c.wide_hits = true;
     c.wide_window = 512;
@@ -221,6 +226,8 @@ void settings_json(JsonW& j) {
     j.kvf("brightness", s.brightness, 3);
     j.kv("silence_gate", s.silence_gate);
     j.kv("dither", s.dither);
+    j.kv("dither_lock", s.dither_lock);
+    j.kv("white_soft", true);
     j.obj("pins");
     j.arr("led");
     j.kv(nullptr, kPins.led[0]);

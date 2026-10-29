@@ -17,6 +17,7 @@ int main(int argc, char** argv) {
     s->draw_fps = kDrawFps;
     s->inertia = true;
     s->interlace = true;
+    s->white_soft = true;  // as the device runs it (core_config)
     static float rgb[kPixels * 3];
     prph::Features f;
     for (int k = 0; k < kFrames; ++k) {

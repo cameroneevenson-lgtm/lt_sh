@@ -1239,7 +1239,19 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
     for (int i = 0; i < 3 * n; ++i) {
         float v = rgb[i] * scale;
         if (flash) v += white;
-        rgb[i] = npclip(v, 0.0f, 1.0f);
+        rgb[i] = s.white_soft ? v : npclip(v, 0.0f, 1.0f);
+    }
+    if (s.white_soft) {  // [wled] white_soft: soft_clip_white on the final composite, before the 0..1 clamp
+        const float span = W::WHITE_SOFT_CEIL - W::WHITE_SOFT_KNEE, inv = 1.0f / span;
+        for (int j = 0; j < n; ++j) {
+            float* p = rgb + 3 * j;
+            const float w = std::fmin(std::fmin(p[0], p[1]), p[2]);
+            if (w > W::WHITE_SOFT_KNEE) {
+                const float d = W::WHITE_SOFT_KNEE + span * tanhf((w - W::WHITE_SOFT_KNEE) * inv) - w;
+                p[0] += d; p[1] += d; p[2] += d;
+            }
+        }
+        for (int i = 0; i < 3 * n; ++i) rgb[i] = npclip(rgb[i], 0.0f, 1.0f);
     }
     s.frame += 1;
 }

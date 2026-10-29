@@ -498,7 +498,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 198 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 200 constants
 namespace prph::wled_effects {
 constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CALM_FLOOR = 0.1f;
@@ -677,6 +677,8 @@ constexpr float SURGE_TAU_S = 2.5f;
 constexpr float SURGE_LIFT = 0.9f;
 constexpr float CONTRAST_LIFT = 0.9f;
 constexpr float DROP_FLASH = 0.6f;
+constexpr float WHITE_SOFT_KNEE = 0.5f;
+constexpr float WHITE_SOFT_CEIL = 0.8f;
 constexpr float MAX_DT_S = 0.25f;
 constexpr int TUNED_FPS = 50;
 constexpr float TICK_RISE_S = 0.01f;
@@ -711,7 +713,7 @@ constexpr float INFO_SIGMA_WIDEN = 0.4f;
 // skipped LOCK_FALLBACK: reads the environment (PRPH_LOCK_FALLBACK); a compile flag in the port
 }  // namespace prph::wled_effects
 
-// ---- wled_output (prph_strk/wled_output.py): 20 constants
+// ---- wled_output (prph_strk/wled_output.py): 21 constants
 namespace prph::wled_output {
 constexpr float GAMMA_DEFAULT = 2.2f;
 constexpr int DDP_PORT = 4048;
@@ -733,6 +735,7 @@ constexpr float DITHER_PHI_CHANNEL = 0.7548776662466927f;
 constexpr float DITHER_LOW = 1.5f;
 constexpr float DITHER_LOW_RESIDUAL = 0.5f;
 constexpr float DITHER_RESIDUAL = 1.0f;
+constexpr float DITHER_LOCK_FLOOR = 1.0f;
 }  // namespace prph::wled_output
 
 #ifdef PRPH_ALT_CLOCKS

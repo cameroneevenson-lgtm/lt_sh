@@ -1,6 +1,6 @@
 // prph_run -- the desktop runner for the parity harness: prph::Core end to end, called the way the firmware calls it.
 //   prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] [--inertia] [--swarm]
-//            [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] [--bands N]
+//            [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] [--bands N]
 //            [--n-virtual 144] [--n-leds 288] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]
 // INPUT is mono 22.05 kHz audio: 16-bit little-endian PCM (converted x / 32768.0f), or raw float32 with --f32.
 // Writes JSONL (stdout by default) in tools/esp_profile.py's format: one {"k":"a",...} line per analysis with every Features
@@ -209,7 +209,7 @@ bool read_samples(const char* path, bool f32, std::vector<float>& out) {
 int usage() {
     std::fprintf(stderr,
                  "usage: prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] "
-                 "[--inertia] [--swarm] [--dither] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] "
+                 "[--inertia] [--swarm] [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] "
                  "[--bands N] [--n-virtual N] [--n-leds N] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]\n");
     return 2;
 }
@@ -287,6 +287,8 @@ int main(int argc, char** argv) {
             cfg.swarm = true;
         } else if (std::strcmp(a, "--dither") == 0) {
             cfg.dither = true;
+        } else if (std::strcmp(a, "--dither-lock") == 0) {
+            cfg.dither_lock = true;
         } else if (std::strcmp(a, "--brightness") == 0 && more) {
             cfg.brightness = static_cast<float>(std::atof(argv[++i]));
         } else if (std::strcmp(a, "--no-wide") == 0) {

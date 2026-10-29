@@ -57,17 +57,39 @@ struct Limiter {
 // pixel and channel in R, G, B order (after gamma, brightness and the limiter), and returns bytes in the same order.
 // Each channel carries the rounding error of its last frame into the next. The state is one float per channel, fixed
 // size, and is rebuilt (the phase pattern) whenever the channel count changes or reset() is called.
+//
+// lock (Config::dither_lock, wled_output.Dither(lock=True)): one threshold per pixel and frame, shared by its three
+// channels: out = floor(v) + (frac(v) > theta), so they step together. theta is 32-bit fixed point (2^32 a whole level),
+// stepping by the golden ratio each frame from a per-pixel start (kLockPixel), integer arithmetic as the Python's; a pixel
+// whose brightest channel is under DITHER_LOCK_FLOOR is rounded. Its only state is `phase` (residual[] is unused).
+// lock is a setting: reset() keeps it.
 struct Dither {
     float residual[kMaxChannels];
     int channels = 0;  // 0: no state yet (Python's _residual is None)
+    bool lock = false;
+    uint32_t phase = 0;  // locked: this frame's threshold at pixel 0
+
+    // wled_output._LOCK_STEP / _LOCK_PIXEL: int(PHI * 2^32 + 0.5), the same double arithmetic as the Python
+    static constexpr uint32_t kLockStep = static_cast<uint32_t>(0.6180339887498949 * 4294967296.0 + 0.5);
+    static constexpr uint32_t kLockPixel = static_cast<uint32_t>(0.7548776662466927 * 4294967296.0 + 0.5);
 
     Dither() { reset(); }
     void reset();
     // v and out: `n` values (a multiple of 3, at most kMaxChannels). v may equal nothing in out.
     void apply(const float* v, int n, uint8_t* out);
     // The channels flagged in bit 0 of mark[] were sent a level lower than apply() gave: carry that level into their
-    // residual, clamped as apply() clamps it, so the dither makes it up later. `v` as passed to apply().
+    // residual, clamped as apply() clamps it, so the dither makes it up later. `v` as passed to apply(). Locked: nothing
+    // (relock carried it).
     void lowered(const uint8_t* mark, const float* v, int n);
+    // Locked only (wled_output.Dither.relock): each pixel with a channel flagged in bit 0 of mark[] has its threshold raised
+    // to the largest fraction flagged, so every channel of it with a fraction at or below that, still above floor(v), is
+    // lowered a level in out[] and flagged. Only lowers; nothing is paid back. Call it right after the apply().
+    void relock(uint8_t* out, uint8_t* mark, const float* v, int n) const;
+
+  private:
+    void apply_locked(const float* v, int n, uint8_t* out);
+    // frac(v) in 1 / 2^32 of a level: exact (a power-of-two scale of v - floor(v), below 2^32), as the Python's floor
+    static uint32_t lock_frac(float v, float base) { return static_cast<uint32_t>((v - base) * 4294967296.0f); }
 };
 
 // Scratch for the float path, so a frame allocates nothing. One per output stage.
@@ -80,7 +102,7 @@ struct Work {
 // wled_output._within_budget: `out` (the rounded frame of the float frame `v`, n = 3 x pixels channels) with the channels
 // that rounded up lowered a level each, the largest rounding first (ties by lower index), until the estimated current is
 // within max_ma; changes nothing when it already fits. mark is n bytes of scratch. When `dither` is given the lowered
-// channels are carried into its residual.
+// channels are carried into its residual (locked, after Dither::relock has lowered their pixels' channels together).
 void within_budget(uint8_t* out, const float* v, int n, float max_ma, float ma_per_led, float idle_ma_per_led,
                    Dither* dither, uint8_t* mark);
 

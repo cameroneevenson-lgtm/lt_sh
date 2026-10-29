@@ -40,6 +40,7 @@ bool run() {
     s.state.draw_fps = kDrawFps;  // as Core::restart configures it for the device's show (inertia on)
     s.state.inertia = true;
     s.state.interlace = true;
+    s.state.white_soft = true;  // as core_config() sets it for the device
     prph::effects::init_tables();  // Core::init builds it too; the same values
     prph::Features f;
     int64_t sum = 0;
