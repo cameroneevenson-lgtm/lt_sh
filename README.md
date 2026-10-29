@@ -119,7 +119,7 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
 - **`idle_show`** (NVS u8) is the standing choice: while set, the show runs whenever the PC is idle, also after a power
   cut. The GPIO 17 button (pull-up, active low, 10 ms poll, 50 ms debounce) flips it on a release under 600 ms; a longer
   press is reserved (logged). Never on without a press. `draw_fps` (NVS, default 100) is the show's draw rate.
-- **Show tasks** (`hy_analyse` core 0, `hy_draw` core 1, priority 5) are created once and parked on an event group
+- **Show tasks** (`hy_analyse` core 0 at priority 6, above httpd; `hy_draw` core 1 at 5) are created once and parked on an event group
   outside IDLE_SHOW (no mic CPU: `mic::stop()` disables the I2S channel, `start()` re-enables it). The draw task renders
   the next frame into the second grb buffer while the first is on the wire; show time rebases at each start.
 - **The show is prph::Core** (prph_strk's prph_core). `Core::init` once at boot on `hy_analyse` (its `restart()` needs
@@ -130,12 +130,15 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
 - **One clock, the mic's.** Core stamps analysis j at j / 50 s (a count of hops). Each analysis's wall time minus its
   show time is an offset; their upper envelope (sinking 20 us per analysis, so it follows the mic's ppm drift: this
   unit's mic measured -36..-140 ppm over 1-minute runs, too short to settle the number) maps wall time to show time.
-  `hy_draw` wakes on a fixed 1/draw_fps grid, takes the slot k due at the wake (envelope + 2 ms + k / fps, floor),
+  `hy_draw` wakes on a 1/draw_fps grid, takes the slot k due at the wake (envelope + 2 ms + k / fps, floor),
   pushes each queued analysis up to slot k's own, then renders slot k (`push` and `render` on one task, under the lock).
   So no slot is lost to an early analysis, every frame lights one period + a refresh after it is drawn (a constant
-  latency), and esp_timer and the mic never drift apart. `/status` counts `draw_skipped`, `draw_held`, `draw_waited`,
-  `queue_dropped`, `stalls`, and `push_lag_ms` (the envelope after the restart); `mic.run` is samples / esp_timer since
-  the mic started (`ppm`).
+  latency), and esp_timer and the mic never drift apart. An iteration that overruns the period (`draw_late`) waits for
+  the next tick instead of the grid point it missed, so the task blocks every iteration (IDLE1 feeds the task watchdog)
+  and the next frame is the slot due then (`draw_skipped` counts the ones jumped over); the absolute grid alone ran core 1
+  flat out for tens of seconds after an overrun (W5, 2026-10-29). `/status` counts `draw_skipped`, `draw_held`,
+  `draw_waited`, `queue_dropped`, `stalls`, and `push_lag_ms` (the envelope after the restart); `mic.run` is samples /
+  esp_timer since the mic started (`ppm`).
 - **RAM.** Core (116,224 B) is raw storage in `.bss`, constructed at boot; Buffers (38,728 B) is one heap allocation at
   boot. Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
   internal RAM, the 0x3FFE0000 bank, is heap only). prph_core's shared FFT twiddles (`417d431`) and in-place FFT
@@ -145,27 +148,51 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
   at boot. `draw_fps` must be a multiple of the analysis rate (50).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
-- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). Polling `/status` steals time from `hy_analyse` (same priority): poll sparingly while profiling.
+- **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.spikes`: the last four analyses over 22 ms, each with the stage that took the hit, the analysis's own run time against its wall time, and what else ran on core 0 meanwhile (run-time stats). `/status` `tasks`: every task's core, priority and run time since boot (`now_us` is the counter), so two polls give each core's idle share.
+- **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`/`sinf`/`cosf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction; `effects.cpp`'s per-pixel loops call these about a thousand times a frame) and esp-dsp's kernel are linked into IRAM; FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
+- **esp-dsp** (`CONFIG_PRPH_FFT_ESPDSP`, `main/idf_component.yml` pins `espressif/esp-dsp` 1.8.2, fetched into `managed_components/` at build time): prph_core is compiled with `PRPH_FFT_BACKEND=1`, so `RealFft` hands its N/2-point complex transform to `dsps_fft2r_fc32_ae32` (`main/fft_backend.cpp`, a caller-owned 4 KB twiddle table) and keeps its pack, real split and layout. **The device's bins therefore no longer match the host bit for bit** (float rounding of another operation order, 2e-7 of the largest bin); `fft_check` runs both backends on fixed signals at boot (`/status` `fft_check`: µs per transform and the largest difference, tolerance 1e-5 of the largest bin).
 - **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
   button task). `/status` `hybrid`: `mode`, `idle_show`, `presses`, `last_nonblack_ms_ago`, `transitions`, `button`,
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29, W5): `dist/lt_sh_cb50ffbadd_hybrid.bin`** (605,360 B, prph_core `f126365`), flashed over `/ota`,
-valid on every boot. W5 measures each step with a 5-minute show run (gate open, 100 fps, brightness 0.35, room sound; the
-strip lit), numbers since IDLE_SHOW start except heap `min_free` (since boot):
+**Last good: see the W5 table's last row (filled in below).**
 
-| step | image | analysis avg / max ms | draw avg / max ms | late / skipped / q-drop | heap free / min / largest |
-| --- | --- | --- | --- | --- | --- |
-| 0 baseline (core f126365) | `eec2eeece4` | 16.7 / 40.0 | 7.4 / 16.9 | 3126 / 153 / 68 | 22.3 K / 14.4 K / 16.4 K |
-| 1 heap (static 1 KB `/status` stream) | `cb50ffbadd` | 16.4 / 36.7 | 10.4 / 14.7 | 7153 / 428 / 204 | 29.6 K / 24.7 K / 28.7 K |
-| 2 IRAM (`main/linker.lf`, 10 objects, 54.7 KB) | `3e45497a42` | 13.0-13.7 / 34.9 | 6.6-6.8 / 12.7 | 25 / 7 / 0 (2 min) | 29.6 K / 23.3 K / 28.7 K |
+W5 (2026-10-29) measured each step with a lit show run (gate open unless noted, 100 fps, brightness 0.35, room sound;
+the strip lit), numbers since IDLE_SHOW start except heap `min_free` (since boot). The room's sound varied between runs
+(the gate closes in a quiet room: analysis then 8-9 ms, draw 5 ms), so compare like with like. Through step A-2 the
+analysis `max` columns include the `/status` polls themselves (below).
 
-Step 2 reset: **`task_wdt` about 130 s into the run** (the show restarted from NVS `idle_show` and was switched off); the unit was put back on
-`cb50ffbadd` (step 1). IRAM after step 2: 119,559 B used, 11,513 free (was 61,279 / 69,793). Cause not found.
+| step | image | analysis avg / max ms | draw avg / max ms | late / skipped / held / q-drop | heap free / min | IDLE1 | run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 baseline (core f126365) | `eec2eeece4` | 16.7 / 40.0 | 7.4 / 16.9 | 3126 / 153 / - / 68 | 22.3 K / 14.4 K | - | 5 min |
+| 1 heap (static 1 KB `/status` stream) | `cb50ffbadd` | 16.4 / 36.7 | 10.4 / 14.7 | 7153 / 428 / - / 204 | 29.6 K / 24.7 K | - | 5 min |
+| 2 IRAM, 10 prph_core objects | `3e45497a42` | 13.0-13.7 / 34.9 | 6.6-6.8 / 12.7 | 2793 / 18 / 31 / 7 | 29.8 K / 23.3 K | 9 % | **task_wdt at 78 s and 130 s** |
+| A-0 step 2 + instrumentation | `27b13d81c2-dirty` | 14.5 / 34.7 | 9.9 / 13.9 | 7799 / 132 / 145 / 62 | 24.8 K / 20.0 K | 9-13 % | **task_wdt at 150 s** (26 s / 2,611 wakes without a block) |
+| A-1 draw loop fixed (`wait_next_wake`) | `27b13d81c2-dirty` | 14.0 / 36.7 | 8.3-9.9 / 16.0 | 13155 / 1911 / 300 / 146 | 24.9 K / 20.0 K | 11-30 % | 5 min, no reset |
+| A-2 + interpolator, core, libm, libgcc in IRAM | `27b13d81c2-dirty` | 13.1 / 34.1 | 6.4-9.5 / 14.2 | 5659 / 599 / 29 / 0 | 25.8 K / 20.9 K | 12-32 % | 4 min, no reset |
+| A-3 committed A image | `6d8bdfef7b` | 13.2 / 47.6 (open, min 1); 9.0 (shut) | 6.7 / 15.2 (open); 5.0 (shut) | 1214 / 185 / 58 / 0 | 25.8 K / 21.0 K | 28-48 % | **10 min, no reset**; gate shut from minute 2 |
+| B esp-dsp (`PRPH_FFT_BACKEND=1`, core 6ce2894) | `6d8bdfef7b-dirty` | 12.1 (open) / 8.2 (shut) / 49.4 | 6.3-8.5 / 16.1 | 663 / 105 / 34 / 0 | 20.9 K / 16.0 K | 34-46 % | 5 min, no reset |
 
-`/status` and the console line now stream through one static 1 KB buffer (`JsonW` sink, `httpd_resp_send_chunk`; chunked
-body, same JSON): no 8 KB / 6 KB malloc, so the minimum rose by 10 KB.
+Step 2's reset, found in A: `hy_draw`'s `xTaskDelayUntil` on an absolute grid never blocked again once a draw body had
+overrun the 10 ms period (the grid fell behind the tick count; every call returned at once until the deficit was paid
+back at period - body per iteration, each rendering a stale slot). A lit, loud show renders in about 10 ms, so core 1
+ran flat out for tens of seconds, IDLE1 never fed the task watchdog, and the unit reset. `wait_next_wake` (above) fixes
+the loop; IDLE1 stays watched. Faster draws (IRAM) made it worse only in that the body hovered at the period.
+
+The draw is content-bound: on a loud passage `effects.cpp`'s per-pixel loops (shadows: 3 sinf + expf + 3 float divides
+a pixel; the ticks' and sparks' Gaussians) cost 9-10 ms a frame, so 100 fps runs 35-45 % late there and each late frame
+skips a slot (about 90 fps). A cheaper render is prph_core work, not placement.
+
+The analysis `max`: B's spike recorder shows every analysis over 22 ms coinciding with a `/status` poll, with httpd
+(8-25 ms, same priority 5 as `hy_analyse`, time-sliced against it), lwIP's `tiT` (3-12 ms, priority 18), `emac_rx` and
+`sys_evt` running on core 0 meanwhile; the stage that holds the max is whichever was running (gate, timbre, pitch fft,
+melody). Nothing polls `/status` in normal use (the console line renders without the network), so the show itself does
+not see these. Step C puts `hy_analyse` at 6, above httpd.
+
+`/status` and the console line stream through one static 1 KB buffer (`JsonW` sink, `httpd_resp_send_chunk`; chunked
+body, same JSON): no 8 KB / 6 KB malloc, so the minimum rose by 10 KB (step 1). B's esp-dsp twiddle table (4 KB `.bss`)
+and the spike recorder's task list took 5 KB of it back.
 
 Before that (2026-10-29, W4): `dist/lt_sh_af2f024a83_hybrid.bin` (604,432 B, prph_core `e26c452`: `kMaxLeds` 360, per-stage
 timing), flashed over `/ota`, valid on every boot. Profiled 2026-10-29, 10 min with sound in the room (gate open
