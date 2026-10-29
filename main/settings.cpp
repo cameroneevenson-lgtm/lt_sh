@@ -47,6 +47,7 @@ Settings make_defaults() {
     s.draw_fps = 100;
     s.brightness = 0.35f;  // the PC's live look ([wled] brightness = 0.35)
     s.silence_gate = true;
+    s.dither = true;  // the PC's live look
     return s;
 }
 
@@ -114,6 +115,7 @@ void settings_load() {
         get_i32(h, "draw_fps", 10, 200, s.draw_fps);
         get_float(h, "bright", 0.0f, 1.0f, s.brightness);
         get_bool(h, "gate", s.silence_gate);
+        get_bool(h, "dither", s.dither);
         nvs_close(h);
     }  // no namespace yet = all defaults
     if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 50;
@@ -148,7 +150,7 @@ bool settings_valid_draw_fps(int fps) { return fps >= 10 && fps <= 200 && fps % 
 
 bool settings_valid_brightness(float b) { return b >= 0.0f && b <= 1.0f; }
 
-bool settings_save_show(int draw_fps, float brightness, int silence_gate) {
+bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither) {
     nvs_handle_t h;
     esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
     const bool opened = err == ESP_OK;
@@ -159,6 +161,7 @@ bool settings_save_show(int draw_fps, float brightness, int silence_gate) {
         err = nvs_set_u32(h, "bright", bits);
     }
     if (err == ESP_OK && silence_gate >= 0) err = nvs_set_u8(h, "gate", silence_gate ? 1 : 0);
+    if (err == ESP_OK && dither >= 0) err = nvs_set_u8(h, "dither", dither ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
     if (opened) nvs_close(h);
     if (err != ESP_OK) ESP_LOGE(TAG, "show settings not saved to NVS: %s", esp_err_to_name(err));
@@ -187,7 +190,7 @@ prph::Config core_config() {
     c.draw_fps = s.draw_fps;
     c.inertia = true;  // springs, and with them the interlaced wide hit
     c.swarm = false;   // the PC default
-    c.dither = true;
+    c.dither = s.dither;  // NVS dither, default on
     c.brightness = s.brightness;
     c.wide_hits = true;
     c.wide_window = 512;
@@ -217,6 +220,7 @@ void settings_json(JsonW& j) {
     j.kv("draw_fps", s.draw_fps);
     j.kvf("brightness", s.brightness, 3);
     j.kv("silence_gate", s.silence_gate);
+    j.kv("dither", s.dither);
     j.obj("pins");
     j.arr("led");
     j.kv(nullptr, kPins.led[0]);

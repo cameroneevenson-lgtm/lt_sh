@@ -72,9 +72,9 @@ bool peer_is_local(httpd_req_t* req) {
 
 void restart_cb(void*) { esp_restart(); }
 
-// POST /settings?draw_fps=50|100|150|200&brightness=0..1&silence_gate=0|1 (any subset): the on-device show's settings
-// into NVS, then a restart (the core is configured once, at boot). Local subnet only; every value is checked first and
-// nothing is written unless all of them pass.
+// POST /settings?draw_fps=50|100|150|200&brightness=0..1&silence_gate=0|1&dither=0|1 (any subset): the on-device show's
+// settings into NVS, then a restart (the core is configured once, at boot). Local subnet only; every value is checked
+// first and nothing is written unless all of them pass.
 esp_err_t post_settings(httpd_req_t* req) {
     if (!peer_is_local(req)) {
         httpd_resp_set_status(req, "403 Forbidden");
@@ -82,10 +82,11 @@ esp_err_t post_settings(httpd_req_t* req) {
     }
     char query[96] = {};
     char val[16] = {};
-    int fps = -1, gate = -1;
+    int fps = -1, gate = -1, dither = -1;
     float bright = -1.0f;
     if (httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "use /settings?draw_fps=N&brightness=F&silence_gate=0|1");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "use /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1");
     }
     if (httpd_query_key_value(query, "draw_fps", val, sizeof val) == ESP_OK) {
         char* end = nullptr;
@@ -109,14 +110,21 @@ esp_err_t post_settings(httpd_req_t* req) {
         }
         gate = val[0] - '0';
     }
-    if (fps < 0 && bright < 0.0f && gate < 0) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "nothing to set: draw_fps, brightness, silence_gate");
+    if (httpd_query_key_value(query, "dither", val, sizeof val) == ESP_OK) {
+        if ((val[0] != '0' && val[0] != '1') || val[1] != '\0') {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "dither: 0 or 1");
+        }
+        dither = val[0] - '0';
     }
-    if (!settings_save_show(fps, bright, gate)) {
+    if (fps < 0 && bright < 0.0f && gate < 0 && dither < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "nothing to set: draw_fps, brightness, silence_gate, dither");
+    }
+    if (!settings_save_show(fps, bright, gate, dither)) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "NVS write failed");
     }
-    ESP_LOGI(TAG, "settings: draw_fps %d, brightness %.3f, silence_gate %d (-1 = unchanged); restarting",
-             fps, static_cast<double>(bright), gate);
+    ESP_LOGI(TAG, "settings: draw_fps %d, brightness %.3f, silence_gate %d, dither %d (-1 = unchanged); restarting",
+             fps, static_cast<double>(bright), gate, dither);
     httpd_resp_set_type(req, "text/plain");
     httpd_resp_sendstr(req, "saved; restarting\n");
     esp_timer_create_args_t a = {};
