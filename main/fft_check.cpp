@@ -1,9 +1,5 @@
 #include "fft_check.h"
 
-#include "sdkconfig.h"
-
-#if CONFIG_PRPH_FFT_ESPDSP
-
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -126,14 +122,3 @@ void status_json(JsonW& j) {
 }
 
 }  // namespace lt::fft_check
-
-#else
-
-#include "jsonw.h"
-
-namespace lt::fft_check {
-bool run() { return true; }
-void status_json(JsonW&) {}
-}  // namespace lt::fft_check
-
-#endif  // CONFIG_PRPH_FFT_ESPDSP

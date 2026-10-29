@@ -18,9 +18,10 @@ entries:
     interpolator (noflash_text)
     core (noflash_text)
 
-# newlib libm's float entry points the per-pixel and per-bin loops call (expf and sinf about a thousand times a frame each
-# from effects.cpp's shadows and Gaussians; powf, logf, sqrtf per band or bin), with expf's scaling helper, sinf's argument
-# reduction and the error path they reference.
+# newlib libm's float entry points the per-band and per-bin loops call (powf, logf, sqrtf; expf for the springs and
+# envelopes), with expf's scaling helper and the error path they reference. Since prph_core 367daea (W6: the render's
+# Gaussian table, its hoisted shadow gaps and fast floor) sinf/cosf (about 22 a frame), floorf and sinf's argument
+# reduction are per frame, not per pixel: they went back to flash (1.3 KB of IRAM).
 # The double versions (e_pow, e_exp, k_rem_pio2: wide_hits' doubles) stay in flash: 8 KB.
 [mapping:libm_hot]
 archive: libm.a
@@ -34,21 +35,15 @@ entries:
     libm_a-wf_log (noflash_text)
     libm_a-ef_log (noflash_text)
     libm_a-wf_sqrt (noflash_text)
-    libm_a-sf_floor (noflash_text)
-    libm_a-sf_sin (noflash_text)
-    libm_a-sf_cos (noflash_text)
-    libm_a-kf_sin (noflash_text)
-    libm_a-kf_cos (noflash_text)
-    libm_a-ef_rem_pio2 (noflash_text)
 
 # The ESP32 has no float divide instruction: every x / y the per-pixel loops cannot fold is a call to libgcc's __divsf3
-# (shadows(): three a frame per pixel). The ROM has the double routines, not this one.
+# (fewer since W6's reciprocals, still per pixel). The ROM has the double routines, not this one.
 [mapping:libgcc_hot]
 archive: libgcc.a
 entries:
     _divsf3 (noflash_text)
 
-# esp-dsp's radix-2 kernel (the ESP32 assembly) and the bit-reversal it needs (CONFIG_PRPH_FFT_ESPDSP, main/fft_backend.cpp).
+# esp-dsp's radix-2 kernel (the ESP32 assembly) and the bit-reversal it needs (main/fft_backend.cpp).
 # Its bit-reversal lookup tables (16 KB rodata) stay in flash.
 [mapping:esp_dsp_hot]
 archive: libespressif__esp-dsp.a

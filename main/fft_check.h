@@ -1,4 +1,4 @@
-// The FFT backend check (CONFIG_PRPH_FFT_ESPDSP): at boot, before the show, prph::RealFft<N>::forward (esp-dsp) and
+// The FFT backend check (every build: esp-dsp is the device's FFT): at boot, before the show, prph::RealFft<N>::forward (esp-dsp) and
 // forward_reference (prph's butterfly) run on the same fixed signals for N = 512, 1024 and 2048; the microseconds per
 // transform of each and the largest |bin difference| against the largest |bin| go to the console and /status "fft_check".
 // Tolerance: max |diff| <= 1e-5 x max |bin| (float rounding of two correct radix-2 orders is about 1e-6; a wrong twiddle

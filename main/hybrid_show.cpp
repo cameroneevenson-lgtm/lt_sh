@@ -138,8 +138,8 @@ std::atomic<uint32_t> g_draw_held{0};     // wakes with no new slot (the analysi
 std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last full second
 
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-// Event recorder: an analysis over kAnalysisSpikeUs, or a draw iteration over kDrawSpikeUs (the slot), is logged with what
-// else ran on its core meanwhile (the run-time counters of every task that can run there, read with vTaskGetInfo before
+// Event recorder: an analysis over kAnalysisSpikeUs, or a draw iteration over g_draw_spike_us (the wake period: a late
+// one), is logged with what else ran on its core meanwhile (the run-time counters of every task that can run there, read with vTaskGetInfo before
 // and after: about 2 us a task), so interference (another task's delta) and the task's own work (its run time equals the
 // wall time) tell apart. An analysis event names the three stages furthest over their running (last second's) average;
 // a draw event carries the iteration's segments (lock, begin, render incl. push, end = the transmit wait) and the content
@@ -147,7 +147,7 @@ std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last 
 // counts by kind and cause, and per stage how often it ran over twice its average in any analysis. No heap: the task
 // snapshot comes from status.cpp's static array.
 constexpr uint32_t kAnalysisSpikeUs = 15000;
-constexpr uint32_t kDrawSpikeUs = 10000;
+std::atomic<uint32_t> g_draw_spike_us{10000};  // set by draw_task: 10 ms at 100 fps, 6 ms at 150
 constexpr int kEvTasks = 10;
 constexpr int kEvents = 8;  // per kind (16 cost 3 KB of heap; the 10-minute run on 9f9a82c had min_free 11.2 KB)
 constexpr int kEvTop = 4;
@@ -274,7 +274,7 @@ void ev_analysis(uint32_t wall_us, const prph::Profile& pr) {
     ev_push(g_ev_ana, ev, ev_tasks(g_ts0, g_analyse_task, ev));
 }
 
-// After a draw iteration over kDrawSpikeUs: its segments, the content it rendered, and what else ran on core 1.
+// After a draw iteration over g_draw_spike_us: its segments, the content it rendered, and what else ran on core 1.
 void ev_draw(uint32_t wall_us, const uint32_t seg[4], const prph::Features& f) {
     Event ev = {};
     ev.at_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
@@ -292,7 +292,7 @@ void ev_draw(uint32_t wall_us, const uint32_t seg[4], const prph::Features& f) {
 void events_json(JsonW& j) {
     j.obj("events");
     j.kv("analysis_over_us", static_cast<unsigned long>(kAnalysisSpikeUs));
-    j.kv("draw_over_us", static_cast<unsigned long>(kDrawSpikeUs));
+    j.kv("draw_over_us", static_cast<unsigned long>(g_draw_spike_us.load()));
     j.kv("analysis", static_cast<unsigned long>(g_ev_ana.count.load()));
     j.kv("analysis_preempted", static_cast<unsigned long>(g_ev_ana.preempted.load()));
     j.kv("draw", static_cast<unsigned long>(g_ev_draw.count.load()));
@@ -559,6 +559,9 @@ void draw_task(void*) {
     const int fps = core.config().draw_fps;
     TickType_t period = pdMS_TO_TICKS(1000) / static_cast<TickType_t>(fps);
     if (period < 1) period = 1;
+    // An iteration past the wake period is late (wait_next_wake): the event recorder's draw threshold.
+    const uint32_t draw_spike_us = static_cast<uint32_t>(period) * portTICK_PERIOD_MS * 1000u;
+    g_draw_spike_us.store(draw_spike_us, std::memory_order_relaxed);
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
     ESP_LOGI(TAG, "draw: %d fps (period %u ms), %d virtual px -> %d LEDs, core %d (parked until IDLE_SHOW)", fps,
              static_cast<unsigned>(period), core.config().n_virtual, core.n_leds(), xPortGetCoreID());
@@ -621,7 +624,7 @@ void draw_task(void*) {
             have_ready = drawn;
             const int64_t now = esp_timer_get_time();
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-            if (now - ev_t0 >= static_cast<int64_t>(kDrawSpikeUs)) {
+            if (now - ev_t0 >= static_cast<int64_t>(draw_spike_us)) {
                 const uint32_t seg[4] = {static_cast<uint32_t>(ev_t1 - ev_t0), static_cast<uint32_t>(t0 - ev_t1),
                                          static_cast<uint32_t>(t1 - t0), static_cast<uint32_t>(now - t1)};
                 ev_draw(static_cast<uint32_t>(now - ev_t0), seg, g_pop);

@@ -1,14 +1,10 @@
-// prph_core's FFT backend 1 (CONFIG_PRPH_FFT_ESPDSP): esp-dsp's radix-2 complex FFT, the ESP32 assembly, behind
+// prph_core's FFT backend 1 (every lt_sh build): esp-dsp's radix-2 complex FFT, the ESP32 assembly, behind
 // prph::RealFft. prph keeps the even/odd pack, the real split and the layout; this supplies the m-point complex transform
 // (m = 256, 512 or 1024) in place, natural order in and out. esp-dsp's fft2r is decimation in frequency, so its output is
 // bit-reversed and put back in order here. The twiddle table is ours: 4 KB in .bss for the largest m, cos/sin pairs
 // exp(2 pi i k / 1024) for k < 512 in bit-reversed order, as dsps_fft2r_init_fc32 would build (it would malloc 16 KB for
 // CONFIG_DSP_MAX_FFT_SIZE). One table serves every smaller m: the first m/2 entries of a bit-reversed table are the
 // smaller size's own table. The ae32 kernel multiplies by (cos - i sin) = exp(-2 pi i k / m): prph's butterfly's twiddle.
-#include "sdkconfig.h"
-
-#if CONFIG_PRPH_FFT_ESPDSP
-
 #include "dsps_fft2r.h"
 #include "dsps_fft_tables.h"
 #include "fft_backend.h"
@@ -43,5 +39,3 @@ void backend_complex_forward(float* data, int m) {
 }
 
 }  // namespace prph::fft_detail
-
-#endif  // CONFIG_PRPH_FFT_ESPDSP

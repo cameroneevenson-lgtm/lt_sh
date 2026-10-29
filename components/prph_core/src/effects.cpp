@@ -17,6 +17,9 @@
 // (the constellation, or with state.interlace the interlaced animation) and the swarm go through one time-keyed queue
 // (state.pending), drawn on the draw frame nearest their time.
 //
+// Not bit for bit with the Python (docs/RENDER_LUT_PLAN.md, W6): the per-pixel Gaussians read a table (gauss(), 1.2e-4 at
+// most) and the divides by constants are multiplies by their reciprocals; every decision is still the Python's.
+//
 // Left out (behind PRPH_ALT_CLOCKS in the plan, or never on at the defaults): SHADOW_INFO and LOCK_FALLBACK (update_info,
 // ShadowInfo, _ease_lock, the shadow count's spacing), the chord-change sway clock (sway_clock, _phrase_energy and
 // EffectState's sway_* / phrase* fields; Features.change_* is ignored, as the Python does when change_count < 0), the
@@ -50,7 +53,40 @@ inline float npmin(float a, float b) { return (a != a || b != b) ? (a != a ? a :
 inline float finite(float x) { return std::isfinite(x) ? x : 0.0f; }
 // 1 - exp(-dt / tau), to float precision even when dt / tau is small (the Python's double has it to 1e-14).
 inline float ease(float dt, float tau) { return -std::expm1(-dt / tau); }
-inline float frac01(float x) { return x - std::floor(x); }  // x % 1.0
+
+// std::floor bit for bit (a zero's sign too) without libm's call, which is software on the ESP32: the int cast truncates
+// toward zero, one step down for a negative non-integer. |x| >= 2^23 (already whole), an infinity and a NaN go to std::floor.
+inline float fast_floor(float x) {
+    if (!(std::fabs(x) < 8388608.0f)) return std::floor(x);
+    const float t = static_cast<float>(static_cast<int32_t>(x));
+    return (t > x) ? t - 1.0f : std::copysign(t, x);
+}
+
+inline float frac01(float x) { return x - fast_floor(x); }  // x % 1.0
+
+// exp(-u / 2) for u = r^2 in [0, kGaussMaxU), from a table at kGaussSteps entries per unit, linearly interpolated (the
+// software expf the per-pixel Gaussians cost on the ESP32, docs/RENDER_LUT_PLAN.md 2c). Its error is at most
+// h^2 / 8 x max|f''| = 1.2e-4 (at u = 0); past kGaussMaxU the Gaussian is under 1.2e-7 and reads 0, as a NaN does.
+// The table is DRAM .bss (not flash: cache misses), built by init_tables().
+constexpr int kGaussSteps = 16;
+constexpr float kGaussMaxU = 32.0f;
+constexpr int kGaussN = static_cast<int>(kGaussMaxU) * kGaussSteps + 1;  // 513 floats, 2,052 B
+float g_gauss[kGaussN];
+
+inline float gauss(float u) {
+    if (!(u < kGaussMaxU)) return 0.0f;
+    const float k = u * static_cast<float>(kGaussSteps);  // u >= 0, so the cast is the floor; k < 512, so i + 1 <= 512
+    const int i = static_cast<int>(k);
+    const float fr = k - static_cast<float>(i);
+    return g_gauss[i] + (g_gauss[i + 1] - g_gauss[i]) * fr;
+}
+
+// The divides by constants as multiplies (an ulp each, 2d).
+constexpr float kInvTickSigma = 1.0f / W::TICK_SIGMA;
+constexpr float kInvRingWidth = 1.0f / W::RING_WIDTH;
+constexpr float kInvCrashSpan = 1.0f / (W::CRASH_FULL - W::CRASH_FROM);
+constexpr float kInvMelodyGlowSigma = 1.0f / W::MELODY_GLOW_SIGMA;
+constexpr float kThird = 1.0f / 3.0f;
 
 inline float smoothstep(float x) {
     x = pymin(1.0f, pymax(0.0f, x));
@@ -66,22 +102,32 @@ inline float ramp(float x, float lo, float hi) { return pymin(1.0f, pymax(0.0f, 
 // under any draw period, and over the grain of a show time under 512 s.
 constexpr float kTimeEdgeS = 5e-5f;
 
-// np.interp(x, BAND_CENTRES, fp): clamped at both ends, linear between.
-inline float interp3(float x, const float* fp) {
-    const float* xp = W::BAND_CENTRES;
-    if (x <= xp[0]) return fp[0];
-    if (x >= xp[2]) return fp[2];
-    const int j = (x < xp[1]) ? 0 : 1;
-    const float slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
-    return slope * (x - xp[j]) + fp[j];
-}
+// np.interp(x, BAND_CENTRES, fp): clamped at both ends, linear between. The two slopes depend on fp alone, so they are
+// worked out once (make_interp3) and at() is the same IEEE operations on the same operands as the per-call divide was.
+struct Interp3 {
+    float slope[2];
+    float fp[3];
+    float at(float x) const {
+        const float* xp = W::BAND_CENTRES;
+        if (x <= xp[0]) return fp[0];
+        if (x >= xp[2]) return fp[2];
+        const int j = (x < xp[1]) ? 0 : 1;
+        return slope[j] * (x - xp[j]) + fp[j];
+    }
+};
 
-const float kMidOnly[3] = {0.0f, 1.0f, 0.0f};
+constexpr Interp3 make_interp3(float f0, float f1, float f2) {
+    const float* xp = W::BAND_CENTRES;
+    return Interp3{{(f1 - f0) / (xp[1] - xp[0]), (f2 - f1) / (xp[2] - xp[1])}, {f0, f1, f2}};
+}
+inline Interp3 make_interp3(const float* fp) { return make_interp3(fp[0], fp[1], fp[2]); }
+
+constexpr Interp3 kMidOnly = make_interp3(0.0f, 1.0f, 0.0f);
 
 // Vectorised HSV -> RGB for one pixel. h in turns (wrapped), s and v 0..1.
 inline void hsv_to_rgb(float h, float s, float v, float& r, float& g, float& b) {
     const float h6 = frac01(h) * 6.0f;
-    const float fl = std::floor(h6);
+    const float fl = fast_floor(h6);
     const int i = static_cast<int>(fl) % 6;
     const float f = h6 - fl;
     const float p = v * (1.0f - s);
@@ -100,49 +146,95 @@ inline void hsv_to_rgb(float h, float s, float v, float& r, float& g, float& b) 
 // -- shadows -------------------------------------------------------------------------------------------------------
 
 struct ShadowCtx {
-    float lv[3];       // the levels, clipped and expanded by the mood
-    float lift[3];     // the lift, clipped
+    Interp3 lv;        // the levels, clipped and expanded by the mood
+    Interp3 lift;      // the lift, clipped
     float pinch;       // 1 - SHADOW_BEAT_PINCH * beat
     float travel;      // the shift's part within a wave (the pattern repeats every wave)
     bool offsets;
     float amp, clock;
-    float lead[3];
+    Interp3 lead;
 };
 
 inline float shadow_width(float centre, const ShadowCtx& c) {
-    const float here = interp3(centre, c.lv);
+    const float here = c.lv.at(centre);
     float width = W::SHADOW_W_QUIET + (W::SHADOW_W_LOUD - W::SHADOW_W_QUIET) * here;
     width *= c.pinch;
-    width *= 1.0f - W::SOLO_GAP_WIDEN * interp3(centre, c.lift);
+    width *= 1.0f - W::SOLO_GAP_WIDEN * c.lift.at(centre);
     return width;
 }
 
 inline float shadow_offset(float centre, const ShadowCtx& c) {
     const float swing = std::sin(kTwoPi * (c.clock + W::OFFSET_SPREAD * centre));
-    const float push = interp3(centre, c.lead);
+    const float push = c.lead.at(centre);
     return W::OFFSET_MAX_WAVES * c.amp * (W::OFFSET_W_BEAT * swing + W::OFFSET_W_BAND * push);
 }
 
+// One gap's shadow: its home (index + 0.5), how far the offsets push it (0 without them) and its width. All three depend
+// on the home alone, and a frame's pixels fall in a handful of gaps (pos spans CHASE_CYCLES waves), so they are worked out
+// once a frame per gap (Gaps) rather than per pixel: the same operations on the same operands, so bit for bit. The width
+// is kept as its reciprocal: a pixel multiplies (an ulp off the divide).
+struct Gap {
+    float home, shift, inv_width;
+};
+
+inline Gap make_gap(float home, const ShadowCtx& c) {
+    const float cycles = W::CHASE_CYCLES;
+    Gap g;
+    g.home = home;
+    g.shift = c.offsets ? shadow_offset(npclip((home + c.travel) / cycles, 0.0f, 1.0f), c) : 0.0f;
+    // home + 0 is home (a half-integer, never -0), so without offsets this is the Python's (index + 0.5 + travel) / cycles
+    g.inv_width = 1.0f / shadow_width(npclip((home + g.shift + c.travel) / cycles, 0.0f, 1.0f), c);
+    return g;
+}
+
+// The gaps index_min - 1 .. index_max + 1 of a frame, index = floor(pos) for x in [0, 1] (pos rises with x, so these are
+// floor(0 - travel) and floor(cycles - travel)); the extra row each side is the neighbours' a pixel takes the darkest of.
+constexpr int kMaxGaps = 8;
+static_assert(W::CHASE_CYCLES + 4.0f <= static_cast<float>(kMaxGaps), "the gap table holds a frame's gaps");
+struct Gaps {
+    int lo = 0, n = 0;  // n = 0: no table (a travel too large for the int index), shadows() works each gap out itself
+    Gap row[kMaxGaps];
+};
+
+void make_gaps(const ShadowCtx& c, Gaps& g) {
+    g.n = 0;
+    if (!(std::fabs(c.travel) < 4194304.0f)) return;  // 2^22: every pos and its floor fit an int exactly (and not a NaN)
+    const float cycles = W::CHASE_CYCLES;
+    const int lo = static_cast<int>(fast_floor(cycles * 0.0f - c.travel)) - 1;
+    const int hi = static_cast<int>(fast_floor(cycles * 1.0f - c.travel)) + 1;
+    if (hi - lo + 1 > kMaxGaps) return;
+    g.lo = lo;
+    g.n = hi - lo + 1;
+    for (int r = 0; r < g.n; ++r) g.row[r] = make_gap(static_cast<float>(lo + r) + 0.5f, c);
+}
+
+// Gap index + k from the table, or worked out here when it is not in it (no table, or an x outside [0, 1]).
+inline const Gap& gap_at(const Gaps& g, int row, float index, int k, const ShadowCtx& c, Gap& spare) {
+    const int r = row + k;
+    if (g.n > 0 && r >= 0 && r < g.n) return g.row[r];
+    spare = make_gap(index + static_cast<float>(k) + 0.5f, c);
+    return spare;
+}
+
 // 1 = lit, down to 1 - SHADOW_DEPTH at a shadow's centre (wled_effects.shadows, info = None).
-inline float shadows(float x, const ShadowCtx& c) {
+inline float shadows(float x, const ShadowCtx& c, const Gaps& g) {
     const float cycles = W::CHASE_CYCLES;
     const float pos = cycles * x - c.travel;
-    const float index = std::floor(pos);
+    const float index = fast_floor(pos);
+    const int row = (g.n > 0) ? static_cast<int>(index) - g.lo : -1;  // a table means |travel| < 2^22: the cast is exact
+    Gap spare;
     if (!c.offsets) {
         const float d = pos - index - 0.5f;
-        const float centre = npclip((index + 0.5f + c.travel) / cycles, 0.0f, 1.0f);
-        const float r = d / shadow_width(centre, c);
-        return 1.0f - W::SHADOW_DEPTH * std::exp(-0.5f * (r * r));
+        const float r = d * gap_at(g, row, index, 0, c, spare).inv_width;
+        return 1.0f - W::SHADOW_DEPTH * gauss(r * r);
     }
     // A pixel takes the darkest of its own gap's shadow and both neighbours'.
     float dark = 0.0f;
     for (int k = -1; k <= 1; ++k) {
-        const float home = index + static_cast<float>(k) + 0.5f;
-        const float shift = shadow_offset(npclip((home + c.travel) / cycles, 0.0f, 1.0f), c);
-        const float centre = npclip((home + shift + c.travel) / cycles, 0.0f, 1.0f);
-        const float d = pos - home - shift;
-        const float r = d / shadow_width(centre, c);
-        dark = npmax(dark, std::exp(-0.5f * (r * r)));
+        const Gap& h = gap_at(g, row, index, k, c, spare);
+        const float d = pos - h.home - h.shift;
+        const float r = d * h.inv_width;
+        dark = npmax(dark, gauss(r * r));
     }
     return 1.0f - W::SHADOW_DEPTH * dark;
 }
@@ -606,16 +698,36 @@ int take_due(EffectState& s, double now, Spark* due) {
     return nd;
 }
 
+// The pixels [lo, hi) a hit's Gaussian of `sigma` at `at` can light: the loops below add nothing past 10 sigma (their
+// d * d > 100 test), and x is i / (n - 1), rising, so that is at +- 10 sigma and a pixel more each side (a margin of a pixel
+// step over float rounding; the test stays in the loop, so the sum is the full loop's exactly). Mirrored (x V-shaped), an
+// `at` that is not finite, or one pixel: every pixel.
+inline void hit_span(float at, float sigma, int n, bool mirror, int& lo, int& hi) {
+    lo = 0;
+    hi = n;
+    if (mirror || n < 2 || !std::isfinite(at)) return;
+    const float last = static_cast<float>(n - 1);
+    const float a = npclip((at - 10.0f * sigma) * last, -2.0f, last + 2.0f);
+    const float b = npclip((at + 10.0f * sigma) * last, -2.0f, last + 2.0f);
+    lo = static_cast<int>(fast_floor(a)) - 1;
+    hi = -static_cast<int>(fast_floor(-b)) + 2;  // ceil(b) + 2: one past the last pixel lit, and one to spare
+    if (lo < 0) lo = 0;
+    if (hi > n) hi = n;
+}
+
 // Adds the Gaussian light of the due sparks of one kind (or every kind, kind < 0) to out, dimmed by the mood as the sparks are.
-void spark_light(const Spark* due, int nd, const float* x, int n, float m, int kind, float* out) {
+void spark_light(const Spark* due, int nd, const float* x, int n, bool mirror, float m, int kind, float* out) {
     const float dim = 1.0f - W::WIDE_CALM_FAVOUR * m;
     for (int k = 0; k < nd; ++k) {
         if (kind >= 0 && (due[k].glint ? 1 : 0) != kind) continue;
         const float scale = due[k].amount * dim;
-        for (int i = 0; i < n; ++i) {
-            const float d = (x[i] - due[k].x) / due[k].sigma;
+        const float inv_sigma = 1.0f / due[k].sigma;
+        int lo, hi;
+        hit_span(due[k].x, due[k].sigma, n, mirror, lo, hi);
+        for (int i = lo; i < hi; ++i) {
+            const float d = (x[i] - due[k].x) * inv_sigma;
             if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22: nothing to add
-            out[i] += scale * std::exp(-0.5f * (d * d));
+            out[i] += scale * gauss(d * d);
         }
     }
 }
@@ -630,22 +742,26 @@ void add_hits(const Features& f, int n, float m, float gain, const float* x, con
     for (int k = 0; k < nt; ++k) {
         const float tick_x = f.ticks[k][0], strength = f.ticks[k][1];
         float amount = (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * clip01(strength)) / std::sqrt(static_cast<float>(group[k]));
-        const float soloing = s.solo * interp3(tick_x, kMidOnly);
+        const float soloing = s.solo * kMidOnly.at(tick_x);
         amount *= 1.0f + W::SOLO_TICK_BOOST * soloing;
         const float g = gain * amount * (1.0f - W::TICK_CALM_FAVOUR * m * (1.0f - soloing));
-        for (int i = 0; i < n; ++i) {
-            const float d = (x[i] - drawn[k]) / W::TICK_SIGMA;
+        int lo, hi;
+        hit_span(drawn[k], W::TICK_SIGMA, n, s.x_mirror, lo, hi);
+        for (int i = lo; i < hi; ++i) {
+            const float d = (x[i] - drawn[k]) * kInvTickSigma;
             if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22: nothing to add
-            out[i] += g * std::exp(-0.5f * (d * d));
+            out[i] += g * gauss(d * d);
         }
     }
     const int ne = (f.n_echoes < kMaxEchoes) ? f.n_echoes : kMaxEchoes;
     for (int k = 0; k < ne; ++k) {
         const float echo_x = f.echoes[k][0], strength = f.echoes[k][1];
-        for (int i = 0; i < n; ++i) {
-            const float d = (x[i] - echo_x) / W::TICK_SIGMA;
+        int lo, hi;
+        hit_span(echo_x, W::TICK_SIGMA, n, s.x_mirror, lo, hi);
+        for (int i = lo; i < hi; ++i) {
+            const float d = (x[i] - echo_x) * kInvTickSigma;
             if (d * d > 100.0f) continue;
-            out[i] += gain * strength * std::exp(-0.5f * (d * d));
+            out[i] += gain * strength * gauss(d * d);
         }
     }
 }
@@ -679,10 +795,10 @@ const float* tick_glow(const Features& f, int n, float m, float dt, EffectState&
             const int nd = take_due(s, dbl(f.t), due);
             if (nd > 0) {
                 float lit[kMaxPixels] = {};
-                spark_light(due, nd, x, n, m, 0, lit);
+                spark_light(due, nd, x, n, s.x_mirror, m, 0, lit);
                 for (int i = 0; i < n; ++i) inflow[i] += W::TICK_RISE_GAIN * lit[i];
                 for (int i = 0; i < n; ++i) lit[i] = 0.0f;
-                spark_light(due, nd, x, n, m, 1, lit);
+                spark_light(due, nd, x, n, s.x_mirror, m, 1, lit);
                 for (int i = 0; i < n; ++i) out[i] = glow[i] + lit[i];
             }
         }
@@ -700,7 +816,7 @@ const float* tick_glow(const Features& f, int n, float m, float dt, EffectState&
         schedule_wide(f, s);
         Spark due[kQueueMax];
         const int nd = take_due(s, dbl(f.t), due);
-        spark_light(due, nd, x, n, m, -1, glow);  // a glint goes in like any spark here
+        spark_light(due, nd, x, n, s.x_mirror, m, -1, glow);  // a glint goes in like any spark here
     }
     for (int i = 0; i < n; ++i) glow[i] = npmin(glow[i], 1.0f);
     return glow;
@@ -741,7 +857,7 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
     }
     if (c > 0.0f) {
         for (int i = 0; i < n; ++i) {
-            float reach = npclip((x[i] - W::CRASH_FROM) / (W::CRASH_FULL - W::CRASH_FROM), 0.0f, 1.0f);
+            float reach = npclip((x[i] - W::CRASH_FROM) * kInvCrashSpan, 0.0f, 1.0f);
             reach = reach * reach * (3.0f - 2.0f * reach);
             const float duck = 1.0f - W::CRASH_DUCK * c * (1.0f - reach);
             for (int ch = 0; ch < 3; ++ch) {
@@ -766,10 +882,10 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
     float added = 0.0f;
     for (int i = 0; i < n; ++i) {
         s.ring[i] = pymax(0.0f, s.blur_a[i] - s.blur_b[i]);
-        under += ((rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]) / 3.0f) * s.ring[i];
+        under += ((rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]) * kThird) * s.ring[i];
         const float* tint = (x[i] >= 2.0f / 3.0f) ? W::TICK_COLOUR_TREBLE : W::TICK_COLOUR;
         const float g = W::TICK_GAIN * glow[i];
-        added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) / 3.0f;
+        added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) * kThird;
     }
     float depth = 0.0f;
     const bool dip = under > 1e-9f;
@@ -927,9 +1043,9 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         }
         for (int i = 0; i < n; ++i) {
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
-            const float d = off / W::MELODY_GLOW_SIGMA;
+            const float d = off * kInvMelodyGlowSigma;
             float lit = 0.0f;
-            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * gate * bright * std::exp(-0.5f * (d * d));
+            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * gate * bright * gauss(d * d);
             if (colour && lit >= glow[i]) {  // each pixel of the trail keeps the colour it was lit in
                 fresh.at(i, s.glow_rgb + 3 * i);
             }
@@ -952,6 +1068,10 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
 
 }  // namespace
 
+void init_tables() {
+    for (int j = 0; j < kGaussN; ++j) g_gauss[j] = std::exp(-0.5f * static_cast<float>(j) / static_cast<float>(kGaussSteps));
+}
+
 void Wave::add(float d) {
     frac += d;
     const float k = std::floor(frac);
@@ -963,16 +1083,20 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
     if (n < 1) return;
     if (n > kMaxPixels) n = kMaxPixels;
     float* x = s.x;
-    if (mirror) {
-        const float step = (n > 1) ? 2.0f / static_cast<float>(n - 1) : 0.0f;
-        for (int i = 0; i < n; ++i) x[i] = std::fabs((i == n - 1 && n > 1) ? 1.0f : -1.0f + static_cast<float>(i) * step);
-        for (int i = 0; i < n / 2; ++i) {  // exact float symmetry, not just to rounding
-            const float v = (x[i] + x[n - 1 - i]) / 2.0f;
-            x[i] = v;
-            x[n - 1 - i] = v;
+    if (s.x_n != n || s.x_mirror != mirror) {  // the pixels' places follow n and mirror alone: kept until either changes
+        if (mirror) {
+            const float step = (n > 1) ? 2.0f / static_cast<float>(n - 1) : 0.0f;
+            for (int i = 0; i < n; ++i) x[i] = std::fabs((i == n - 1 && n > 1) ? 1.0f : -1.0f + static_cast<float>(i) * step);
+            for (int i = 0; i < n / 2; ++i) {  // exact float symmetry, not just to rounding
+                const float v = (x[i] + x[n - 1 - i]) / 2.0f;
+                x[i] = v;
+                x[n - 1 - i] = v;
+            }
+        } else {
+            for (int i = 0; i < n; ++i) x[i] = (i == n - 1 && n > 1) ? 1.0f : static_cast<float>(i) / static_cast<float>(n > 1 ? n - 1 : 1);
         }
-    } else {
-        for (int i = 0; i < n; ++i) x[i] = (i == n - 1 && n > 1) ? 1.0f : static_cast<float>(i) / static_cast<float>(n > 1 ? n - 1 : 1);
+        s.x_n = n;
+        s.x_mirror = mirror;
     }
 
     const float dt = s.have_last_t ? pymin(W::MAX_DT_S, pymax(0.0f, f.t - s.last_t)) : 0.0f;
@@ -1006,10 +1130,10 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
     // Layer B's inputs: the level curve follows the song's mood, not a drop's lift (which would cancel the drop's brightening)
     const float expo = 1.0f + (W::LEVEL_EXPAND_WILD - 1.0f) * smoothstep(f.mood);
     ShadowCtx ctx;
-    for (int b = 0; b < 3; ++b) {
-        ctx.lv[b] = std::pow(npclip(f.levels[b], 0.0f, 1.0f), expo);
-        ctx.lift[b] = lift[b];
-    }
+    float lv[3];
+    for (int b = 0; b < 3; ++b) lv[b] = std::pow(npclip(f.levels[b], 0.0f, 1.0f), expo);
+    ctx.lv = make_interp3(lv);
+    ctx.lift = make_interp3(lift);
     // Where the shadows are drawn, and the beat's strength for their pinch and the ring: with inertia, where the shadows'
     // spring has got to (its error from shift_* kept as whole waves and a part, the pattern repeating every wave) and the
     // beat's sprung strength; else the shift and the beat as they are.
@@ -1033,8 +1157,10 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
     ctx.offsets = s.offset_amp != 0.0f;
     ctx.amp = s.offset_amp;
     ctx.clock = s.chase_travel;
-    for (int b = 0; b < 3; ++b) ctx.lead[b] = s.band_lead[b];
-    const float pulse[3] = {npclip(f.pulse[0], 0.0f, 1.0f), npclip(f.pulse[1], 0.0f, 1.0f), npclip(f.pulse[2], 0.0f, 1.0f)};
+    ctx.lead = make_interp3(s.band_lead);
+    Gaps gaps;
+    make_gaps(ctx, gaps);
+    const Interp3 pulse = make_interp3(npclip(f.pulse[0], 0.0f, 1.0f), npclip(f.pulse[1], 0.0f, 1.0f), npclip(f.pulse[2], 0.0f, 1.0f));
     const float depth = W::PULSE_DEPTH * m * pymin(1.0f, pymax(0.0f, f.perc_share) / W::PERC_FULL);
     const float span = W::SPAN_DULL + (W::SPAN_BRIGHT - W::SPAN_DULL) * pymin(1.0f, pymax(0.0f, f.centroid));
     const float val_a = pymin(1.0f, W::CALM_FLOOR + s.bass_slow);
@@ -1045,8 +1171,8 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
 
     for (int i = 0; i < n; ++i) {
         const float xi = x[i];
-        const float lift_x = interp3(xi, lift);
-        const float mid_x = interp3(xi, kMidOnly);
+        const float lift_x = ctx.lift.at(xi);
+        const float mid_x = kMidOnly.at(xi);
         const float mx = npmax(npmax(m, W::CONTRAST_LIFT * lift_x), W::SOLO_MX * solo * mid_x);
         float sat = W::SAT_CALM + (W::SAT_WILD - W::SAT_CALM) * mx;
         float top = W::TOP_CALM + (W::TOP_WILD - W::TOP_CALM) * mx;
@@ -1058,10 +1184,10 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
         float ar, ag, ab;
         hsv_to_rgb(turn + 0.15f * xi, W::DRIFT_SAT, val_a, ar, ag, ab);
         // Layer B: spectrum chase, bass on the left third and treble on the right
-        const float pulse_x = interp3(xi, pulse);
+        const float pulse_x = pulse.at(xi);
         const float beats = 1.0f - depth + depth * pulse_x;  // wild and drum-heavy: dip between hits, flare on them
-        const float level = npmax(interp3(xi, ctx.lv) * beats, lift_x);  // a band standing out plays at full
-        const float chase = shadows(xi, ctx);
+        const float level = npmax(ctx.lv.at(xi) * beats, lift_x);  // a band standing out plays at full
+        const float chase = shadows(xi, ctx, gaps);
         float br, bg, bb;
         hsv_to_rgb(turn + span * xi + W::SOLO_HUE_SHIFT * lift_x, W::CHASE_SAT, level * chase, br, bg, bb);
         float r = (1.0f - mx) * ar + mx * br;
@@ -1069,8 +1195,8 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
         float b = (1.0f - mx) * ab + mx * bb;
         // Layer C: beat ring, white, travelling from the bass end as the beat decays
         if (amp > 0.0f) {
-            const float q = (xi - front) / W::RING_WIDTH;
-            const float flash = ring_gain * std::exp(-(q * q));
+            const float q = (xi - front) * kInvRingWidth;
+            const float flash = ring_gain * gauss(2.0f * (q * q));  // exp(-q^2)
             r += flash;
             g += flash;
             b += flash;

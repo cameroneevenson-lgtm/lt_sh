@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 #include "ota.h"
 #include "prph_vendor.h"
+#include "render_check.h"
 #include "sdkconfig.h"
 #include "settings.h"
 #include "show.h"
@@ -46,6 +47,10 @@ extern "C" void app_main(void) {
     lt::heap_mark("net");
     if (!lt::http::start()) ESP_LOGE(TAG, "no HTTP server");
     lt::heap_mark("http");
+    // Before any show: esp-dsp's twiddle table (prph's FFT needs it) and both backends on fixed signals (/status
+    // fft_check); then a loud passage through the render's Gaussian table against the host's exact frame (render_check).
+    if (!lt::fft_check::run()) ESP_LOGE(TAG, "the FFT backend check failed: see fft_check");
+    if (!lt::render_check::run()) ESP_LOGE(TAG, "the render check failed: see render_check");
 #if CONFIG_PRPH_DDP
     // The DDP receiver in place of the show: the mic, /capture and the benchmarks stay idle.
 #if CONFIG_PRPH_HYBRID
@@ -54,10 +59,6 @@ extern "C" void app_main(void) {
 #endif
     if (!lt::ddp::start()) ESP_LOGE(TAG, "the DDP receiver could not start");
 #if CONFIG_PRPH_HYBRID
-#if CONFIG_PRPH_FFT_ESPDSP
-    // esp-dsp behind prph's FFT: the twiddle table, then both backends measured on fixed signals (/status fft_check).
-    if (!lt::fft_check::run()) ESP_LOGE(TAG, "the FFT backend check failed: see fft_check");
-#endif
     if (!lt::hybrid_show::start()) ESP_LOGE(TAG, "the on-device show could not start (PC mode is unaffected)");
     if (!lt::button::start()) ESP_LOGE(TAG, "the button task could not start");
 #endif

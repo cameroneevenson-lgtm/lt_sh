@@ -39,7 +39,21 @@ float gamma_float(const float* table, float v) {
     return table[i] + (table[i + 1] - table[i]) * (x - static_cast<float>(i));
 }
 
-// The virtual strip's value on LED `i` of `n_leds`: np.linspace(0, 1, n) on both ends, linear.
+// floorf / ceilf without libm (software on the ESP32, hundreds of cycles): the same value for |x| < 2^23, which holds for
+// every use here (0..256.5 units). Only the sign of a zero result can differ (floorf(-0) is -0, this is +0); every caller
+// casts the result to a byte or clamps it where -0 and +0 give the same byte, and Dither::apply's v <= 0 branch overrides
+// the one place a signed zero could reach the residual. test_dither / test_output_interp hold it exact.
+inline float fast_floor(float x) {
+    const float t = static_cast<float>(static_cast<int>(x));
+    return t > x ? t - 1.0f : t;
+}
+inline float fast_ceil(float x) {
+    const float t = static_cast<float>(static_cast<int>(x));
+    return t < x ? t + 1.0f : t;
+}
+
+// The virtual strip's value on LED `i` of `n_leds`: np.linspace(0, 1, n) on both ends, linear. Not called when
+// n_virtual == n_leds (see copy_or_resample).
 void resample_pixel(const float* rgb, int n_virtual, int n_leds, int i, float* c) {
     const float pos = (n_leds > 1) ? static_cast<float>(i) * static_cast<float>(n_virtual - 1) /
                                          static_cast<float>(n_leds - 1)
@@ -49,6 +63,20 @@ void resample_pixel(const float* rgb, int n_virtual, int n_leds, int i, float* c
     const int i1 = (i0 + 1 < n_virtual) ? i0 + 1 : i0;
     const float fr = pos - static_cast<float>(i0);
     for (int ch = 0; ch < 3; ++ch) c[ch] = rgb[3 * i0 + ch] * (1.0f - fr) + rgb[3 * i1 + ch] * fr;
+}
+
+// resample_pixel, with the one-to-one strip (the desk unit renders 288 onto 288) as a copy: there pos = i * (n - 1) /
+// (n - 1) is i exactly (small integers, one correctly rounded divide) and fr = 0, so the blend is rgb[i] * 1 + rgb[i + 1]
+// * 0 = rgb[i] for every finite neighbour (only the sign of a zero may differ, which gamma reads as 0 either way); Core's
+// final clip never passes a NaN or an infinity, the one case where the copy would differ.
+inline void copy_or_resample(const float* rgb, int n_virtual, int n_leds, int i, float* c) {
+    if (n_virtual == n_leds) {
+        c[0] = rgb[3 * i];
+        c[1] = rgb[3 * i + 1];
+        c[2] = rgb[3 * i + 2];
+    } else {
+        resample_pixel(rgb, n_virtual, n_leds, i, c);
+    }
 }
 
 // wled_output._limiter_scale: the scale this frame gets, given the sum of its channel values (0..255 units). The scale
@@ -119,10 +147,10 @@ void Dither::apply(const float* v_in, int n, uint8_t* out) {
     for (int k = 0; k < n; ++k) {
         const float v = clampf(v_in[k], 0.0f, 255.0f);
         const float total = v + residual[k];
-        float o = clampf(std::floor(total + 0.5f), 0.0f, 255.0f);
+        float o = clampf(fast_floor(total + 0.5f), 0.0f, 255.0f);
         const bool low = v < wled_output::DITHER_LOW;
         // a dim pixel may only alternate between the two levels either side of its value, never strobe wider
-        if (low) o = clampf(o, std::floor(v), std::ceil(v));
+        if (low) o = clampf(o, fast_floor(v), fast_ceil(v));
         const float lim = low ? wled_output::DITHER_LOW_RESIDUAL : wled_output::DITHER_RESIDUAL;
         float r = clampf(total - o, -lim, lim);
         // steady black and steady white never flicker: nothing to dither, so nothing carried
@@ -229,12 +257,12 @@ void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_tabl
     float total = 0.0f;
     float c[3];
     for (int i = 0; i < n_leds; ++i) {
-        resample_pixel(rgb, n_virtual, n_leds, i, c);
+        copy_or_resample(rgb, n_virtual, n_leds, i, c);
         for (int ch = 0; ch < 3; ++ch) {
             const float g = gamma_float(gamma_table, c[ch]);
             float s;
             if (bytes_path) {
-                s = std::floor(g + 0.5f);  // to_bytes: (v ** gamma * 255 + 0.5) truncated
+                s = fast_floor(g + 0.5f);  // to_bytes: (v ** gamma * 255 + 0.5) truncated
             } else {
                 s = brightness < 1.0f ? g * bright : g;
             }
@@ -247,7 +275,7 @@ void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_tabl
     if (bytes_path) {
         // limit(): floor(byte * scale) when the scale bites
         for (int k = 0; k < n; ++k) {
-            work.out[k] = applied < 1.0f ? static_cast<uint8_t>(std::floor(work.v[k] * applied))
+            work.out[k] = applied < 1.0f ? static_cast<uint8_t>(fast_floor(work.v[k] * applied))
                                          : static_cast<uint8_t>(work.v[k]);
         }
     } else {
@@ -258,7 +286,7 @@ void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_tabl
         if (dither != nullptr) {
             dither->apply(work.v, n, work.out);
         } else {
-            for (int k = 0; k < n; ++k) work.out[k] = static_cast<uint8_t>(std::floor(work.v[k] + 0.5f));
+            for (int k = 0; k < n; ++k) work.out[k] = static_cast<uint8_t>(fast_floor(work.v[k] + 0.5f));
         }
         within_budget(work.out, work.v, n, limiter.max_ma, limiter.ma_per_led, limiter.idle_ma_per_led, dither,
                       work.mark);
@@ -279,7 +307,7 @@ void finish(const float* rgb, int n_virtual, int n_leds, const uint8_t* gamma_lu
     long sum = 0;  // channel bytes over every LED: wled_output.limit's current model
     for (int i = 0; i < n_leds; ++i) {
         float c[3];
-        resample_pixel(rgb, n_virtual, n_leds, i, c);
+        copy_or_resample(rgb, n_virtual, n_leds, i, c);
         const uint8_t r = gamma_byte(gamma_lut, c[0]);
         const uint8_t g = gamma_byte(gamma_lut, c[1]);
         const uint8_t b = gamma_byte(gamma_lut, c[2]);
@@ -292,7 +320,7 @@ void finish(const float* rgb, int n_virtual, int n_leds, const uint8_t* gamma_lu
     const float applied = limiter_step(limiter, static_cast<float>(sum), n_leds, dt);
     if (applied < 1.0f) {
         const int n = 3 * n_leds;
-        for (int i = 0; i < n; ++i) grb[i] = static_cast<uint8_t>(std::floor(static_cast<float>(grb[i]) * applied));
+        for (int i = 0; i < n; ++i) grb[i] = static_cast<uint8_t>(fast_floor(static_cast<float>(grb[i]) * applied));
     }
 }
 

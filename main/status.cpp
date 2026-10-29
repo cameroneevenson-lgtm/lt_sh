@@ -27,6 +27,7 @@
 #include "ota.h"
 #include "prph_mic_curve.h"
 #include "prph_vendor.h"
+#include "render_check.h"
 #include "sdkconfig.h"
 #include "settings.h"
 #include "show.h"
@@ -174,9 +175,8 @@ void build(JsonW& j) {
     ota::status_json(j);
     settings_json(j);
     bench::status_json(j);
-#if CONFIG_PRPH_FFT_ESPDSP
     fft_check::status_json(j);
-#endif
+    render_check::status_json(j);
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     tasks_json(j);
 #endif

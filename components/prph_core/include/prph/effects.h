@@ -152,11 +152,17 @@ struct EffectState {
     int glow_kernel_r = 0;
     float glow_kernel[kMaxGlowKernel] = {};
     float x[kMaxPixels] = {};
+    int x_n = 0;                      // the pixel count and the mirror x was laid out for (0: not yet)
+    bool x_mirror = false;            // x is V-shaped (mirror): a hit's Gaussian then spans the whole strip
     float glow_out[kMaxPixels] = {};  // inertia: the glow as drawn (the stored one is never clipped, and glints are not in it)
     float ring[kMaxPixels] = {};
     float blur_a[kMaxPixels] = {};
     float blur_b[kMaxPixels] = {};
 };
+
+// Builds the table render() reads its Gaussians from (513 floats of static DRAM, docs/RENDER_LUT_PLAN.md 2c). Call it once
+// before the first render(); Core::init does. Building it again rewrites the same values.
+void init_tables();
 
 // One frame: n pixels (1..kMaxPixels), rgb = n x 3 floats 0..1 (R, G, B interleaved). Mirrored, pixel i equals n-1-i.
 void render(const Features& f, int n, bool mirror, EffectState& state, float* rgb);

@@ -1,4 +1,4 @@
-// esp-dsp behind prph::RealFft (CONFIG_PRPH_FFT_ESPDSP; main/fft_backend.cpp). init() builds the twiddle table once,
+// esp-dsp behind prph::RealFft (every lt_sh build; main/fft_backend.cpp). init() builds the twiddle table once,
 // before any RealFft::forward runs (app_main, before the show starts).
 #pragma once
 

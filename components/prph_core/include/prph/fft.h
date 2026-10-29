@@ -10,8 +10,10 @@
 //
 // PRPH_FFT_BACKEND (compile-time, default 0): 0 runs the radix-2 butterfly below; 1 hands the N/2-point complex FFT to the
 // port's fft_detail::backend_complex_forward (lt_sh: esp-dsp's dsps_fft2r_fc32 on the ESP32) and keeps the pack, the real
-// split and the layout. A backend's bins differ from the butterfly's within float rounding (another operation order), so a
-// port on backend 1 no longer matches the host bit for bit; it gets forward_reference(), the butterfly, to measure that.
+// split and the layout. A backend's bins differ from the butterfly's within float rounding (another operation order). That
+// is fine: the device show need not match the PC bit for bit (Cameron, 2026-10-29; docs/RENDER_LUT_PLAN.md section 4), so
+// the host's backend 0 is simply the host's FFT, not a reference the device must reproduce. A port on backend 1 gets
+// forward_reference(), the butterfly, for its own tolerance check (lt_sh's fft_check: within 1e-5 of the largest bin).
 #pragma once
 
 #ifndef PRPH_FFT_BACKEND

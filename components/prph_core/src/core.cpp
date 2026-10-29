@@ -48,6 +48,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     dt_ = 1.0f / static_cast<float>(cfg.analysis_hz);
 
     output::make_gamma_table(cfg.gamma, buf_->gamma_table);
+    effects::init_tables();
     if (cfg.mic_curve) {
         build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kAnalyzerWindow, cfg.sample_rate,
                              curve1024_);
