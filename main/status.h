@@ -10,5 +10,8 @@ namespace lt::status {
 bool stream(bool (*sink)(void* ctx, const char* data, size_t n), void* ctx);
 // The /status JSON as one console line: "status {...}".
 void log_line();
+// Run-time stats builds: calls visit(ctx, handle, name, core) for every task, from the static snapshot array (no heap).
+// core is 0, 1 or -1 (unpinned). Under the stage mutex.
+void visit_tasks(void (*visit)(void* ctx, void* handle, const char* name, int core), void* ctx);
 
 }  // namespace lt::status

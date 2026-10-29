@@ -194,6 +194,21 @@ bool stream(bool (*sink)(void* ctx, const char* data, size_t n), void* ctx) {
     return ok;
 }
 
+void visit_tasks(void (*visit)(void* ctx, void* handle, const char* name, int core), void* ctx) {
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    xSemaphoreTake(g_stage_mutex, portMAX_DELAY);
+    const UBaseType_t n = uxTaskGetSystemState(g_tasks, kMaxTasks, nullptr);
+    for (UBaseType_t i = 0; i < n; ++i) {
+        const BaseType_t core = xTaskGetCoreID(g_tasks[i].xHandle);
+        visit(ctx, g_tasks[i].xHandle, g_tasks[i].pcTaskName, core == tskNO_AFFINITY ? -1 : static_cast<int>(core));
+    }
+    xSemaphoreGive(g_stage_mutex);
+#else
+    (void)visit;
+    (void)ctx;
+#endif
+}
+
 void log_line() {
     // The same document /status serves, one line, so a console log alone carries the numbers.
     fputs("status ", stdout);
