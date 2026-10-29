@@ -25,7 +25,6 @@ namespace {
 const char* TAG = "http";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_running{false};
-constexpr size_t kStatusBytes = 8192;  // the document is ~3.5 KB (2026-10-28) + ~2 KB of stage timings
 
 esp_err_t get_root(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
@@ -45,14 +44,15 @@ esp_err_t get_root(httpd_req_t* req) {
 }
 
 esp_err_t get_status(httpd_req_t* req) {
-    char* buf = static_cast<char*>(malloc(kStatusBytes));
-    if (buf == nullptr) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
-    const size_t n = status::render(buf, kStatusBytes);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    const esp_err_t err = httpd_resp_send(req, buf, static_cast<ssize_t>(n));
-    free(buf);
-    return err;
+    const bool ok = status::stream(
+        [](void* ctx, const char* data, size_t n) {
+            return httpd_resp_send_chunk(static_cast<httpd_req_t*>(ctx), data, static_cast<ssize_t>(n)) == ESP_OK;
+        },
+        req);
+    if (!ok) return ESP_FAIL;  // the client went away mid-document: httpd closes the socket
+    return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
 #if CONFIG_PRPH_HYBRID

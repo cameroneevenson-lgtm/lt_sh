@@ -14,6 +14,8 @@
 #include "esp_rom_crc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "heapmark.h"
 #include "hybrid_show.h"
 #include "jsonw.h"
@@ -57,8 +59,15 @@ uint32_t curve_crc() {
 constexpr uint32_t kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 }  // namespace
 
-size_t render(char* buf, size_t cap) {
-    JsonW j(buf, cap);
+namespace {
+// The document is streamed through this one staging buffer (JsonW's sink), so /status and the console line need no heap.
+// Both callers share it under a mutex; httpd is one task, the console line comes from app_main.
+constexpr size_t kStageBytes = 1024;
+char g_stage[kStageBytes];
+StaticSemaphore_t g_stage_mutex_buf;
+SemaphoreHandle_t g_stage_mutex = xSemaphoreCreateMutexStatic(&g_stage_mutex_buf);  // static init: before any task runs
+
+void build(JsonW& j) {
     const esp_app_desc_t* d = esp_app_get_description();
     j.obj();
     j.obj("fw");
@@ -138,21 +147,23 @@ size_t render(char* buf, size_t cap) {
     bench::status_json(j);
     j.end_obj();
 
-    size_t n = j.size();
-    if (!j.ok()) {
-        n = static_cast<size_t>(snprintf(buf, cap, "{\"truncated\":true,\"buffer_bytes\":%u}", static_cast<unsigned>(cap)));
-    }
-    return n;
+}
+}  // namespace
+
+bool stream(bool (*sink)(void* ctx, const char* data, size_t n), void* ctx) {
+    xSemaphoreTake(g_stage_mutex, portMAX_DELAY);
+    JsonW j(g_stage, kStageBytes, sink, ctx);
+    build(j);
+    const bool ok = j.flush();
+    xSemaphoreGive(g_stage_mutex);
+    return ok;
 }
 
 void log_line() {
     // The same document /status serves, one line, so a console log alone carries the numbers.
-    constexpr size_t kBytes = 6144;  // the document is ~3.5 KB (2026-10-28)
-    char* buf = static_cast<char*>(heap_caps_malloc(kBytes, kInternal));
-    if (buf == nullptr) return;
-    render(buf, kBytes);
-    printf("status %s\n", buf);
-    heap_caps_free(buf);
+    fputs("status ", stdout);
+    stream([](void*, const char* data, size_t n) { return fwrite(data, 1, n, stdout) == n; }, nullptr);
+    putchar(0x0a);
 }
 
 }  // namespace lt::status

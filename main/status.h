@@ -5,8 +5,9 @@
 
 namespace lt::status {
 
-// Writes the JSON into buf (NUL-terminated); returns its length. If it does not fit, buf holds {"truncated":true,...} instead.
-size_t render(char* buf, size_t cap);
+// Streams the JSON through one static 1 KB staging buffer into sink(ctx, data, n), in pieces; false from the sink stops it.
+// Returns false if the sink refused. Safe from two tasks (a mutex guards the buffer).
+bool stream(bool (*sink)(void* ctx, const char* data, size_t n), void* ctx);
 // The /status JSON as one console line: "status {...}".
 void log_line();
 
