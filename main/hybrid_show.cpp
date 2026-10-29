@@ -559,9 +559,11 @@ void draw_task(void*) {
     const int fps = core.config().draw_fps;
     TickType_t period = pdMS_TO_TICKS(1000) / static_cast<TickType_t>(fps);
     if (period < 1) period = 1;
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     // An iteration past the wake period is late (wait_next_wake): the event recorder's draw threshold.
     const uint32_t draw_spike_us = static_cast<uint32_t>(period) * portTICK_PERIOD_MS * 1000u;
     g_draw_spike_us.store(draw_spike_us, std::memory_order_relaxed);
+#endif
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
     ESP_LOGI(TAG, "draw: %d fps (period %u ms), %d virtual px -> %d LEDs, core %d (parked until IDLE_SHOW)", fps,
              static_cast<unsigned>(period), core.config().n_virtual, core.n_leds(), xPortGetCoreID());
