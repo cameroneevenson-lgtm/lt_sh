@@ -7,7 +7,16 @@
 // constructed (8 KB in all, where each size owning its own took 21 KB). Size N's factor exp(-2 pi i k / M) is entry
 // k * 2048 / M: the angle kTwoPi * k / M in float32 equals kTwoPi * (k * 2048 / M) / 2048 bit for bit (scaling by a
 // power of two is exact in both the product and the quotient), so the values are the ones each size used to compute.
+//
+// PRPH_FFT_BACKEND (compile-time, default 0): 0 runs the radix-2 butterfly below; 1 hands the N/2-point complex FFT to the
+// port's fft_detail::backend_complex_forward (lt_sh: esp-dsp's dsps_fft2r_fc32 on the ESP32) and keeps the pack, the real
+// split and the layout. A backend's bins differ from the butterfly's within float rounding (another operation order), so a
+// port on backend 1 no longer matches the host bit for bit; it gets forward_reference(), the butterfly, to measure that.
 #pragma once
+
+#ifndef PRPH_FFT_BACKEND
+#define PRPH_FFT_BACKEND 0
+#endif
 
 namespace prph {
 
@@ -16,6 +25,11 @@ constexpr int kTableN = 2048;  // the largest RealFft
 // cos(a) and -sin(a), a = kTwoPi * j / kTableN in float32, j < kTableN / 2. Built on the first call (thread-safe).
 const float* twiddle_re();
 const float* twiddle_im();
+#if PRPH_FFT_BACKEND == 1
+// Defined by the port: the forward complex FFT of m points (256, 512 or 1024) in place in data (interleaved re, im;
+// natural order in and out), twiddles exp(-2 pi i k / m), no scaling: what the butterfly computes.
+void backend_complex_forward(float* data, int m);
+#endif
 }  // namespace fft_detail
 
 template <int N>
@@ -35,6 +49,10 @@ public:
     // work may be in, out may be work (in place: one buffer of 2 * kBins floats); otherwise they must not overlap.
     // The values are the same bit for bit either way.
     void forward(const float* in, float* work, float* out) const;
+#if PRPH_FFT_BACKEND == 1
+    // The butterfly forward() runs on backend 0, for a port's check of its backend: same contract as forward().
+    void forward_reference(const float* in, float* work, float* out) const;
+#endif
 
 private:
     // The shared table: exp(-2 pi i k / kHalf) is entry k * kTwStride, exp(-2 pi i k / N) entry k * kRotStride.

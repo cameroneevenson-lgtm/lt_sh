@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: f126365ec584ecbae33ae2deebd620020334c59b
-date:   2026-10-29T07:37:27-04:00
+commit: 6ce2894eb828019a173314c44c036f9ad548fb54
+date:   2026-10-29T09:30:22-04:00
 source: C:\Tools\prph_strk
 
 sha256  file
@@ -14,7 +14,7 @@ c6671683b54d3503cd36472d66e6a6f261dc9451ea327dabae0ec2e86d7b43a0  include/prph/b
 e1dfe8bd9d99def115d679d999f88eb43802de589364457ae021c6e2d36bab9b  include/prph/crash_contrast.h
 b58c98ae77af19e77654a5aa988b1d7cf30aae4b122f5532c20e246e184e3f6a  include/prph/effects.h
 da6bad7c21ef3951da9269a6cb8fcc66554d55db61f6f3803c798e89bcd2a46b  include/prph/features.h
-cd7790667a5b1d430c428da6bac29f1a27aee368909915b6d2f714d4640e71f4  include/prph/fft.h
+5823fe2e95cea89c4117beb1e612ad4e1044d03da3e73985324815298f7a6742  include/prph/fft.h
 c7e7d3d8c6a10a8ddf7b34ea3d9dde7c8202da64e6ce9c13257aeea80d52b220  include/prph/harmony.h
 88f1d8748f32ab6eaa2f026f370c4266023ab5e83443508f301e7ad456779ec2  include/prph/inertia.h
 a6393da94cdd2899228e355a87e29b867025232bc24d5dbf6820a916e0f68dd2  include/prph/interpolator.h
@@ -33,7 +33,7 @@ d8ab4f60435c743077767bf82c265ee5e92d3a832ea40dd65cb0c6dfa691a042  src/analyzer.c
 2a3ae5e4e1b0a66fa8b592193c8802f981ce05eceaa2c69e90b5029ad9218b4b  src/core.cpp
 a37f86a741944f4efd8e2a99f4ede9777f8c375950a6097a64727753c0f67996  src/crash_contrast.cpp
 3ffd27ff74083d8ed960adf4cb3a585529e747b2ee4cdb588e44d9aaf9b06874  src/effects.cpp
-ce292b6fd3d40875afda3bbcd97c914f792165c3fc29859e0f1fd201533ea44a  src/fft.cpp
+c01da637f5022154fba5ff27157db3ea4d427c86ec1f3b80af5b7878d693483d  src/fft.cpp
 27a02765d3c6a58eedc02bea959eb058f290ce4373113a001bfe6ee30ddcd0d5  src/harmony.cpp
 35625777dfb19273a9711e9d308602ea78c6b8a4b25932eaa87c4638a72d38ab  src/interpolator.cpp
 4a8516465c17ece2ddfaf214c13abab3a93313be5f1d991d6cb62ba8eb3a177d  src/kalman.cpp

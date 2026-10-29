@@ -11,3 +11,5 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 # IRAM-safe ISR paths stay in IRAM). Saves about 14 KB of IRAM.
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+# esp-dsp behind prph_core's FFT (PRPH_FFT_BACKEND=1; main/fft_backend.cpp; the check at boot in /status fft_check).
+CONFIG_PRPH_FFT_ESPDSP=y

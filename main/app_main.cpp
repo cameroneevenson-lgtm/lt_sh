@@ -6,6 +6,7 @@
 #include "capture.h"
 #include "ddp.h"
 #include "esp_log.h"
+#include "fft_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "heapmark.h"
@@ -53,6 +54,10 @@ extern "C" void app_main(void) {
 #endif
     if (!lt::ddp::start()) ESP_LOGE(TAG, "the DDP receiver could not start");
 #if CONFIG_PRPH_HYBRID
+#if CONFIG_PRPH_FFT_ESPDSP
+    // esp-dsp behind prph's FFT: the twiddle table, then both backends measured on fixed signals (/status fft_check).
+    if (!lt::fft_check::run()) ESP_LOGE(TAG, "the FFT backend check failed: see fft_check");
+#endif
     if (!lt::hybrid_show::start()) ESP_LOGE(TAG, "the on-device show could not start (PC mode is unaffected)");
     if (!lt::button::start()) ESP_LOGE(TAG, "the button task could not start");
 #endif

@@ -25,3 +25,9 @@ if(NOT "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}" STREQUAL
 endif()
 
 project(lt_sh)
+
+# prph_core is vendored and never edited here: its FFT backend is chosen from outside (PUBLIC: main sees the same header).
+if(CONFIG_PRPH_FFT_ESPDSP)
+    idf_component_get_property(lt_sh_prph_lib prph_core COMPONENT_LIB)
+    target_compile_definitions(${lt_sh_prph_lib} PUBLIC PRPH_FFT_BACKEND=1)
+endif()

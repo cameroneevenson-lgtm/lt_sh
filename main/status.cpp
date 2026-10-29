@@ -14,6 +14,7 @@
 #include "esp_rom_crc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "fft_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -173,6 +174,9 @@ void build(JsonW& j) {
     ota::status_json(j);
     settings_json(j);
     bench::status_json(j);
+#if CONFIG_PRPH_FFT_ESPDSP
+    fft_check::status_json(j);
+#endif
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
     tasks_json(j);
 #endif

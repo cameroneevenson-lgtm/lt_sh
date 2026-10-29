@@ -35,4 +35,14 @@ menu "lt_sh"
             PC mode is behaviour-identical to the ddp build. /status reports "hybrid". POST /button is the
             test hook for the button. Defines PRPH_HYBRID=1 for the main component.
 
+    config PRPH_FFT_ESPDSP
+        bool "esp-dsp's complex FFT behind prph_core's RealFft (PRPH_FFT_BACKEND=1)"
+        default n
+        help
+            Compiles prph_core with PRPH_FFT_BACKEND=1: RealFft keeps its pack, real split and numpy layout, and hands
+            the N/2-point complex FFT to esp-dsp's dsps_fft2r_fc32 (the ESP32 assembly, with a caller-owned 4 KB
+            twiddle table, main/fft_backend.cpp). The bins differ from the butterfly's within float rounding, so the
+            device no longer matches the host bit for bit; fft_check (at boot, /status "fft_check") measures both
+            backends on fixed signals and reports the time and the largest difference.
+
 endmenu

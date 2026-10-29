@@ -47,3 +47,11 @@ entries:
 archive: libgcc.a
 entries:
     _divsf3 (noflash_text)
+
+# esp-dsp's radix-2 kernel (the ESP32 assembly) and the bit-reversal it needs (CONFIG_PRPH_FFT_ESPDSP, main/fft_backend.cpp).
+# Its bit-reversal lookup tables (16 KB rodata) stay in flash.
+[mapping:esp_dsp_hot]
+archive: libespressif__esp-dsp.a
+entries:
+    dsps_fft2r_fc32_ae32_ (noflash_text)
+    dsps_fft2r_fc32_ansi (noflash_text)
