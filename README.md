@@ -159,6 +159,10 @@ strip lit), numbers since IDLE_SHOW start except heap `min_free` (since boot):
 | --- | --- | --- | --- | --- | --- |
 | 0 baseline (core f126365) | `eec2eeece4` | 16.7 / 40.0 | 7.4 / 16.9 | 3126 / 153 / 68 | 22.3 K / 14.4 K / 16.4 K |
 | 1 heap (static 1 KB `/status` stream) | `cb50ffbadd` | 16.4 / 36.7 | 10.4 / 14.7 | 7153 / 428 / 204 | 29.6 K / 24.7 K / 28.7 K |
+| 2 IRAM (`main/linker.lf`, 10 objects, 54.7 KB) | `3e45497a42` | 13.0-13.7 / 34.9 | 6.6-6.8 / 12.7 | 25 / 7 / 0 (2 min) | 29.6 K / 23.3 K / 28.7 K |
+
+Step 2 reset: **`task_wdt` about 130 s into the run** (the show restarted from NVS `idle_show` and was switched off); the unit was put back on
+`cb50ffbadd` (step 1). IRAM after step 2: 119,559 B used, 11,513 free (was 61,279 / 69,793). Cause not found.
 
 `/status` and the console line now stream through one static 1 KB buffer (`JsonW` sink, `httpd_resp_send_chunk`; chunked
 body, same JSON): no 8 KB / 6 KB malloc, so the minimum rose by 10 KB.
