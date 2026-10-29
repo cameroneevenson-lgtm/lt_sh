@@ -156,7 +156,11 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good: see the W5 table's last row (filled in below).**
+**Last good (2026-10-29, W5): `dist/lt_sh_23075085f7_hybrid.bin`** (635,184 B, prph_core `6ce2894`, esp-dsp 1.8.2),
+flashed over `/ota`, valid on every boot; the unit was left on it, dark, `idle_show` 0. Its 10-minute lit profile is the
+W5 table's last row: analysis 11.8 ms avg / 17.5 ms max (gate open throughout), draw 6.5 / 12.8 ms, 102 late and 51
+skipped of 60,374 frames, 0 queue drops, heap 19.4 KB free / 14.5 KB minimum, IDLE1 33 % and IDLE0 38 % of their cores,
+no reset; IRAM 120,183 B used, 10,889 free.
 
 W5 (2026-10-29) measured each step with a lit show run (gate open unless noted, 100 fps, brightness 0.35, room sound;
 the strip lit), numbers since IDLE_SHOW start except heap `min_free` (since boot). The room's sound varied between runs
@@ -176,6 +180,7 @@ analysis `max` columns include the `/status` polls themselves (below).
 | C `hy_analyse` at 6 | `99d49677f1-dirty` | 11.8 (open) / 8.3 (shut) / **17.4** | 6.4 / 17.1 | 2138 / 264 / 39 / 0 | 20.8 K / 15.9 K | 13-39 % | 5 min, no reset, no analysis over 22 ms |
 | E event recorder (10 ms draw / 15 ms analysis cut) | `f2b5e04440-dirty` | 11.9 (open) / 8.3 (shut) / 17.0 | 9.5 / 16.5 | 11619 / 1235 / 10 / 0 | 16.8 K / 12.0 K | 8-14 % | 5 min, no reset; findings below |
 | D-1 committed image, 16-event rings | `9f9a82cbcf` | 11.6-12.2 (open throughout) / 27.7 | 6.4-9.5 / 17.6 | 11859 / 1242 / 39 / 0 | 17.6 K / 11.2 K | 8-33 % | **10 min, no reset**; all 28 analyses over 15 ms at the poll minutes (`tiT` 1.2-3.8 ms + `emac_rx`) |
+| **D-2 final: event rings of 8** | **`23075085f7`** | **11.8 (open throughout) / 17.5** | **6.5 / 12.8** | **102 / 51 / 43 / 0** | **19.4 K / 14.5 K** | **33 %** | **10 min, no reset**; 25 analyses over 15 ms, 22 at the poll minutes (`tiT` + `emac_rx`); 72 draws over 10 ms, none preempted, all with 16-32 ticks |
 
 Step 2's reset, found in A: `hy_draw`'s `xTaskDelayUntil` on an absolute grid never blocked again once a draw body had
 overrun the 10 ms period (the grid fell behind the tick count; every call returned at once until the deficit was paid
