@@ -151,7 +151,19 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29): `dist/lt_sh_af2f024a83_hybrid.bin`** (604,432 B, prph_core `e26c452`: `kMaxLeds` 360, per-stage
+**Last good (2026-10-29, W5): `dist/lt_sh_cb50ffbadd_hybrid.bin`** (605,360 B, prph_core `f126365`), flashed over `/ota`,
+valid on every boot. W5 measures each step with a 5-minute show run (gate open, 100 fps, brightness 0.35, room sound; the
+strip lit), numbers since IDLE_SHOW start except heap `min_free` (since boot):
+
+| step | image | analysis avg / max ms | draw avg / max ms | late / skipped / q-drop | heap free / min / largest |
+| --- | --- | --- | --- | --- | --- |
+| 0 baseline (core f126365) | `eec2eeece4` | 16.7 / 40.0 | 7.4 / 16.9 | 3126 / 153 / 68 | 22.3 K / 14.4 K / 16.4 K |
+| 1 heap (static 1 KB `/status` stream) | `cb50ffbadd` | 16.4 / 36.7 | 10.4 / 14.7 | 7153 / 428 / 204 | 29.6 K / 24.7 K / 28.7 K |
+
+`/status` and the console line now stream through one static 1 KB buffer (`JsonW` sink, `httpd_resp_send_chunk`; chunked
+body, same JSON): no 8 KB / 6 KB malloc, so the minimum rose by 10 KB.
+
+Before that (2026-10-29, W4): `dist/lt_sh_af2f024a83_hybrid.bin` (604,432 B, prph_core `e26c452`: `kMaxLeds` 360, per-stage
 timing), flashed over `/ota`, valid on every boot. Profiled 2026-10-29, 10 min with sound in the room (gate open
 throughout), 100 fps, brightness 0.35: analysis 16.5 ms avg / 41.7 ms max (of 20 ms), with no single stage owning the
 max (every stage's max is 1-8 ms, analyse total = sum of stages, so the time is lost inside stages: preemption or cache);
