@@ -2,7 +2,3 @@
 CONFIG_PRPH_DDP=y
 CONFIG_PRPH_HYBRID=y
 CONFIG_PRPH_SPIKE=n
-# The draw task (core 1) can run the CPU flat out for seconds in a bright, busy passage (draw >= 10 ms of a 10 ms period),
-# so IDLE1 never runs and the idle check would panic a healthy unit (seen 2026-10-29 with the IRAM image). hy_draw, ddp_led
-# and ddp_rx are subscribed to the task WDT themselves and still panic on a real hang. IDLE0 stays checked.
-CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
