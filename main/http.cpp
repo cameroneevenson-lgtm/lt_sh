@@ -10,9 +10,12 @@
 #include "lwip/sockets.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 #include "mic.h"
 #include "ota.h"
 #include "sdkconfig.h"
+#include "settings.h"
 #include "status.h"
 
 namespace lt::http {
@@ -21,7 +24,7 @@ namespace {
 const char* TAG = "http";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_running{false};
-constexpr size_t kStatusBytes = 8192;
+constexpr size_t kStatusBytes = 6144;  // the document is ~3.5 KB (2026-10-28)
 
 esp_err_t get_root(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
@@ -51,21 +54,81 @@ esp_err_t get_status(httpd_req_t* req) {
 }
 
 #if CONFIG_PRPH_HYBRID
+// The request's peer is on the unit's own subnet (the HTTP socket is dual-stack: an IPv4 peer arrives v4-mapped).
+bool peer_is_local(httpd_req_t* req) {
+    sockaddr_storage peer = {};
+    socklen_t pl = sizeof peer;
+    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&peer), &pl) != 0) return false;
+    if (peer.ss_family == AF_INET) return net::on_local_subnet(reinterpret_cast<sockaddr_in*>(&peer)->sin_addr.s_addr);
+    if (peer.ss_family == AF_INET6) {
+        const in6_addr& a6 = reinterpret_cast<sockaddr_in6*>(&peer)->sin6_addr;
+        const uint32_t* w = reinterpret_cast<const uint32_t*>(&a6);
+        if (w[0] == 0 && w[1] == 0 && w[2] == htonl(0xFFFF)) return net::on_local_subnet(w[3]);
+    }
+    return false;
+}
+
+void restart_cb(void*) { esp_restart(); }
+
+// POST /settings?draw_fps=50|100|150|200&brightness=0..1&silence_gate=0|1 (any subset): the on-device show's settings
+// into NVS, then a restart (the core is configured once, at boot). Local subnet only; every value is checked first and
+// nothing is written unless all of them pass.
+esp_err_t post_settings(httpd_req_t* req) {
+    if (!peer_is_local(req)) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "local subnet only");
+    }
+    char query[96] = {};
+    char val[16] = {};
+    int fps = -1, gate = -1;
+    float bright = -1.0f;
+    if (httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "use /settings?draw_fps=N&brightness=F&silence_gate=0|1");
+    }
+    if (httpd_query_key_value(query, "draw_fps", val, sizeof val) == ESP_OK) {
+        char* end = nullptr;
+        const long v = strtol(val, &end, 10);
+        if (end == val || *end != '\0' || !settings_valid_draw_fps(static_cast<int>(v))) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "draw_fps: 10..200, a multiple of the analysis rate");
+        }
+        fps = static_cast<int>(v);
+    }
+    if (httpd_query_key_value(query, "brightness", val, sizeof val) == ESP_OK) {
+        char* end = nullptr;
+        const float v = strtof(val, &end);
+        if (end == val || *end != '\0' || !settings_valid_brightness(v)) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "brightness: 0..1");
+        }
+        bright = v;
+    }
+    if (httpd_query_key_value(query, "silence_gate", val, sizeof val) == ESP_OK) {
+        if ((val[0] != '0' && val[0] != '1') || val[1] != '\0') {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "silence_gate: 0 or 1");
+        }
+        gate = val[0] - '0';
+    }
+    if (fps < 0 && bright < 0.0f && gate < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "nothing to set: draw_fps, brightness, silence_gate");
+    }
+    if (!settings_save_show(fps, bright, gate)) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "NVS write failed");
+    }
+    ESP_LOGI(TAG, "settings: draw_fps %d, brightness %.3f, silence_gate %d (-1 = unchanged); restarting",
+             fps, static_cast<double>(bright), gate);
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr(req, "saved; restarting\n");
+    esp_timer_create_args_t a = {};
+    a.callback = restart_cb;
+    a.name = "settings_restart";
+    esp_timer_handle_t t;
+    if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_once(t, 500 * 1000);
+    return ESP_OK;
+}
+
 // Test hook for the physical button, which cannot be pressed remotely: POST /button flips idle_show exactly as a
 // short press does (through the button task: arbiter + NVS); ?set=0|1 sets it. Local subnet only.
 esp_err_t post_button(httpd_req_t* req) {
-    sockaddr_storage peer = {};
-    socklen_t pl = sizeof peer;
-    bool local = false;
-    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&peer), &pl) == 0) {
-        if (peer.ss_family == AF_INET) {
-            local = net::on_local_subnet(reinterpret_cast<sockaddr_in*>(&peer)->sin_addr.s_addr);
-        } else if (peer.ss_family == AF_INET6) {  // the HTTP server's socket is dual-stack: an IPv4 peer arrives v4-mapped
-            const in6_addr& a6 = reinterpret_cast<sockaddr_in6*>(&peer)->sin6_addr;
-            const uint32_t* w = reinterpret_cast<const uint32_t*>(&a6);
-            if (w[0] == 0 && w[1] == 0 && w[2] == htonl(0xFFFF)) local = net::on_local_subnet(w[3]);
-        }
-    }
+    const bool local = peer_is_local(req);
     if (!local) {
         httpd_resp_set_status(req, "403 Forbidden");
         return httpd_resp_sendstr(req, "local subnet only");
@@ -167,6 +230,7 @@ bool start() {
         {.uri = "/ota", .method = HTTP_POST, .handler = ota::handle_post, .user_ctx = nullptr},
 #if CONFIG_PRPH_HYBRID
         {.uri = "/button", .method = HTTP_POST, .handler = post_button, .user_ctx = nullptr},
+        {.uri = "/settings", .method = HTTP_POST, .handler = post_settings, .user_ctx = nullptr},
 #endif
     };
     for (const httpd_uri_t& u : uris) httpd_register_uri_handler(g_server, &u);

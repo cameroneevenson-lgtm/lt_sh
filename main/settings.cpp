@@ -34,17 +34,19 @@ Settings make_defaults() {
     s.n_leds[0] = 144;  // one logical strip of 288 across the two outputs
     s.n_leds[1] = 144;
     s.mirror = false;   // bass at LED 0, treble at the last LED (the PC's [wled] mirror = false)
-    s.n_virtual = 144;
+    s.n_virtual = 288;  // the PC renders every pixel (esp_profile's PC_PROFILE virtual=0): one picture LED 0..287
     s.max_ma = prph::wled_output::MAX_MA_DEFAULT;
     s.ma_per_led = prph::wled_output::MA_PER_LED_DEFAULT;
     s.idle_ma_per_led = prph::wled_output::IDLE_MA_PER_LED_DEFAULT;
     s.gain = prph::MIC_GAIN;
     s.melody_glow = false;
     s.colour_clock = false;
-    s.analysis_hz = 25;
+    s.analysis_hz = 50;  // the PC's rate; the thresholds are tuned at 50 (hop 441)
     s.mic_right_slot = false;
     s.idle_show = false;  // never on without a press
     s.draw_fps = 100;
+    s.brightness = 0.35f;  // the PC's live look ([wled] brightness = 0.35)
+    s.silence_gate = true;
     return s;
 }
 
@@ -110,9 +112,15 @@ void settings_load() {
         get_bool(h, "mic_right", s.mic_right_slot);
         get_bool(h, "idle_show", s.idle_show);
         get_i32(h, "draw_fps", 10, 200, s.draw_fps);
+        get_float(h, "bright", 0.0f, 1.0f, s.brightness);
+        get_bool(h, "gate", s.silence_gate);
         nvs_close(h);
     }  // no namespace yet = all defaults
-    if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 25;
+    if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 50;
+    if (s.draw_fps % s.analysis_hz != 0) {  // prph::Core draws a whole number of frames per analysis
+        ESP_LOGW(TAG, "draw_fps %d is not a multiple of %d Hz: 100 kept", s.draw_fps, s.analysis_hz);
+        s.draw_fps = 100;
+    }
     if (s.n_leds[0] + s.n_leds[1] > prph::kMaxLeds) {
         ESP_LOGW(TAG, "n_leds %d + %d > %d: defaults kept", s.n_leds[0], s.n_leds[1], prph::kMaxLeds);
         s.n_leds[0] = 144;
@@ -136,6 +144,27 @@ bool settings_save_idle_show(bool on) {
     return err == ESP_OK;
 }
 
+bool settings_valid_draw_fps(int fps) { return fps >= 10 && fps <= 200 && fps % g_settings.analysis_hz == 0; }
+
+bool settings_valid_brightness(float b) { return b >= 0.0f && b <= 1.0f; }
+
+bool settings_save_show(int draw_fps, float brightness, int silence_gate) {
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
+    const bool opened = err == ESP_OK;
+    if (err == ESP_OK && draw_fps >= 0) err = nvs_set_i32(h, "draw_fps", draw_fps);
+    if (err == ESP_OK && brightness >= 0.0f) {
+        uint32_t bits;
+        std::memcpy(&bits, &brightness, sizeof bits);
+        err = nvs_set_u32(h, "bright", bits);
+    }
+    if (err == ESP_OK && silence_gate >= 0) err = nvs_set_u8(h, "gate", silence_gate ? 1 : 0);
+    if (err == ESP_OK) err = nvs_commit(h);
+    if (opened) nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "show settings not saved to NVS: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
 int n_leds_total() { return g_settings.n_leds[0] + g_settings.n_leds[1]; }
 
 prph::Config core_config() {
@@ -154,6 +183,15 @@ prph::Config core_config() {
     c.melody_glow = s.melody_glow;
     c.colour_clock = s.colour_clock;
     c.mic_curve = true;  // the device always applies prph_mic_curve.h (unity until measured)
+    // The look: Cameron's live PC config ([wled] in prph_strk's config.toml, the "live" parity variant).
+    c.draw_fps = s.draw_fps;
+    c.inertia = true;  // springs, and with them the interlaced wide hit
+    c.swarm = false;   // the PC default
+    c.dither = true;
+    c.brightness = s.brightness;
+    c.wide_hits = true;
+    c.wide_window = 512;
+    c.silence_gate = s.silence_gate;  // device only: the room's noise floor is silence
     return c;
 }
 
@@ -177,6 +215,8 @@ void settings_json(JsonW& j) {
     j.kv("mic_right_slot", s.mic_right_slot);
     j.kv("idle_show", s.idle_show);
     j.kv("draw_fps", s.draw_fps);
+    j.kvf("brightness", s.brightness, 3);
+    j.kv("silence_gate", s.silence_gate);
     j.obj("pins");
     j.arr("led");
     j.kv(nullptr, kPins.led[0]);

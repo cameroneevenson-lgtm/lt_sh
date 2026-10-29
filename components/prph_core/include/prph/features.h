@@ -5,12 +5,15 @@
 
 #include <cstdint>
 
+#include "prph_constants.h"
+
 namespace prph {
 
 constexpr int kMaxTicks = 36;
 constexpr int kMaxEchoes = 36;
 constexpr int kMaxBeats = 8;
 constexpr int kMaxGroove = 16;
+constexpr int kMaxWideAt = 1 + wide_hits::WIDE_MAX_PARTIALS;  // a wide hit's centre, then its partials
 
 struct Features {
     float levels[3] = {0.0f, 0.0f, 0.0f};  // bass, mid, treble, 0..1
@@ -66,10 +69,14 @@ struct Features {
     bool rainbow = false;
     bool change_coast = false;
     float change_weight = 1.0f;
+    float wide = 0.0f;  // wide_hits: this frame's wideband hit strength (0 = none) ...
+    int n_wide_at = 0;
+    float wide_at[kMaxWideAt][2] = {};  // ... and where it sparks as (x, strength): the centre first, then its partials
+    bool swarm = false;                 // [wled] swarm: tiny sparks on each beat while the clock is sure
 };
 
 // The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python).
-// The plan says 51; wled_types.py has 49 as of 4effdb3 (checked with dataclasses.fields).
-constexpr int kFeatureFieldCount = 49;
+// wled_types.py has 52 as of 2026-10-28 (checked with dataclasses.fields): the last three are wide, wide_at, swarm.
+constexpr int kFeatureFieldCount = 52;
 
 }  // namespace prph

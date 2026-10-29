@@ -40,6 +40,11 @@ uint32_t g_win_n = 0;
 std::atomic<float> g_rate_hz{0.0f};
 int64_t g_rate_t0 = 0;
 uint64_t g_rate_n0 = 0;
+// The long-run rate since this start(): samples delivered over esp_timer (from the end of the first read), the number to
+// read for the mic clock's ppm error against esp_timer (the 10 s window's float is too coarse for it).
+std::atomic<int64_t> g_run_t0{0}, g_run_t1{0};
+std::atomic<uint64_t> g_run_n{0};
+uint64_t g_run_n0 = 0;
 
 bool IRAM_ATTR on_overflow(i2s_chan_handle_t, i2s_event_data_t*, void*) {
     g_overflows.fetch_add(1, std::memory_order_relaxed);
@@ -73,6 +78,13 @@ void account(const int16_t* s, size_t n) {
         g_win_n = 0;
     }
     const int64_t now = esp_timer_get_time();
+    if (g_run_t0.load(std::memory_order_relaxed) == 0) {
+        g_run_n0 = total;
+        g_run_t0.store(now, std::memory_order_relaxed);
+    } else {
+        g_run_n.store(total - g_run_n0, std::memory_order_relaxed);
+        g_run_t1.store(now, std::memory_order_relaxed);
+    }
     if (g_rate_t0 == 0) {
         g_rate_t0 = now;
         g_rate_n0 = total;
@@ -153,6 +165,9 @@ void stop() {
     g_win_n = 0;
     g_rate_hz = 0.0f;
     g_rate_t0 = 0;  // the rate window restarts with the next start
+    g_run_t0 = 0;   // ... and so does the long-run one
+    g_run_t1 = 0;
+    g_run_n = 0;
     ESP_LOGI(TAG, "PDM RX disabled");
 }
 
@@ -182,6 +197,18 @@ void status_json(JsonW& j) {
     j.kvf("dc", g_level.dc, 5);
     j.kv("max_abs", g_level.max_abs);
     j.kv("samples", static_cast<unsigned long long>(g_samples.load()));
+    {
+        const int64_t t0 = g_run_t0.load(), t1 = g_run_t1.load();
+        const uint64_t n = g_run_n.load();
+        const double secs = t1 > t0 && t0 != 0 ? static_cast<double>(t1 - t0) * 1e-6 : 0.0;
+        const double hz = secs > 0.0 ? static_cast<double>(n) / secs : 0.0;
+        j.obj("run");  // since the latest start(): samples / esp_timer seconds
+        j.kvf("seconds", static_cast<float>(secs), 1);
+        j.kv("samples", static_cast<unsigned long long>(n));
+        j.kvf("rate_hz", static_cast<float>(hz), 3);
+        j.kvf("ppm", secs > 0.0 ? static_cast<float>((hz / kSampleRate - 1.0) * 1e6) : 0.0f, 1);
+        j.end_obj();
+    }
     j.kv("overflows", static_cast<unsigned long>(g_overflows.load()));
     j.kv("short_reads", static_cast<unsigned long>(g_short_reads.load()));
     j.kv("read_errors", static_cast<unsigned long>(g_read_errors.load()));

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <new>
 
 #include "arbiter.h"
 #include "capture.h"
@@ -10,6 +11,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "heapmark.h"
 #include "jsonw.h"
@@ -17,9 +19,6 @@
 #include "mic.h"
 #include "prph/buffers.h"
 #include "prph/core.h"
-#include "prph/interpolator.h"
-#include "prph/output.h"
-#include "seqlock.h"
 #include "settings.h"
 
 namespace lt::hybrid_show {
@@ -29,24 +28,64 @@ const char* TAG = "hy_show";
 
 constexpr int kAnalyseCore = 0;
 constexpr int kDrawCore = 1;
-constexpr uint32_t kAnalyseStack = 8192;
-constexpr uint32_t kDrawStack = 6144;
+// hy_analyse runs Core::init and Core::restart (TimbreMeter::init alone has a ~5.4 KB frame), then the analysis.
+// Measured 2026-10-28: 5.9 KB used (init), 4.5 KB by the draw (render at 100 fps).
+constexpr uint32_t kAnalyseStack = 9216;
+constexpr uint32_t kDrawStack = 7168;
 constexpr UBaseType_t kPriority = 5;
-constexpr int kMaxHop = 1024;       // 882 samples at 25 Hz, 441 at 50
+constexpr int kMaxHop = 882;        // 441 samples at 50 Hz, 882 at 25
 constexpr uint32_t kWaitMs = 2000;  // every park wait times out well under the 5 s task watchdog
 
-// PLACEHOLDER picture: white bar from LED 0, up to 1/8 of the strip, at this level (0..1, before the 2.2 gamma:
-// 0.10 is 2/255 on the wire, barely visible). -70 dBFS = empty, -10 dBFS = full.
-constexpr float kPlaceholderLevel = 0.10f;
+// One clock, the mic's: the draws follow the analysis clock (Core stamps analysis j at j / analysis_hz, a count of
+// hops). Each analysis, when ready, gives an offset: its wall time minus its show time. The offsets' upper envelope
+// (the latest an analysis has been ready lately; it sinks by kEnvelopeSinkUs per analysis, so it follows the mic's ppm
+// drift and recovers from a slow patch) maps wall time to show time: draw slot k is due at envelope + kDrawMarginUs +
+// k / fps, by when its analysis is ready. Finished analyses wait in a small queue and the draw task pushes each one
+// itself, just before the first slot that follows it (Core::push and render on one task, in order), so no slot is
+// lost to an analysis that came early, every frame waits the same, and the mic's clock and esp_timer never drift
+// apart. An analysis ready more than kStallUs above the envelope is a stall: it does not raise the envelope, and the
+// draws hold at the latest analysis meanwhile.
+constexpr int64_t kEnvelopeSinkUs = 20;  // per analysis: 1 ms/s at 50 Hz, ~7x the drift of the unit's mic (-36..-140 ppm)
+constexpr int64_t kStallUs = 40000;
+constexpr int64_t kDrawMarginUs = 2000;  // the queue's lock and a tick of the draw grid
+constexpr int kQueue = 3;                // analyses waiting for their slot (60 ms at 50 Hz); past it the oldest drops
 
+// prph::Core in .bss as raw storage, constructed in start(): a static Core object would be constant-initialised into
+// .data (its member initialisers), which costs the same RAM again in the image. Core is larger than any free heap block.
+// Buffers is allocated once from the heap in start(): the static DRAM segment (dram0_0_seg, 180,736 B on the ESP32) cannot
+// hold both, and the heap's largest block (the 0x3FFE0000 bank, ~110 KB, untouched by everything else) takes it whole.
+alignas(prph::Core) uint8_t g_core_mem[sizeof(prph::Core)];
+prph::Core* g_core = nullptr;
 prph::Buffers* g_buf = nullptr;
-uint8_t* g_grb[2] = {nullptr, nullptr};  // [0] = g_buf->grb
-prph::Core g_core;
-SeqLock<prph::Features> g_features;
+uint8_t g_grb2[3 * prph::kMaxLeds];
+uint8_t* g_grb[2] = {nullptr, g_grb2};  // [0] = g_buf->grb
 
-std::atomic<int64_t> g_t0_us{0};  // the show's clock origin: rebased each time IDLE_SHOW starts
-std::atomic<uint32_t> g_runs{0};  // IDLE_SHOW starts
+SemaphoreHandle_t g_lock = nullptr;   // Core's one lock: push + render (draw task) and restart (analysis task)
+SemaphoreHandle_t g_qlock = nullptr;  // the queue and the clock below (taken inside g_lock, never the other way)
+SemaphoreHandle_t g_init_done = nullptr;
+prph::Config g_cfg;                   // what start() hands the analysis task's Core::init
+// Under g_qlock: the run (restart count), the analyses produced since restart, the offset envelope (wall us at show
+// time 0), and the queue of finished analyses: g_q_n of them, the oldest analysis index g_q_first at g_q[g_q_head].
+uint32_t g_gen = 0;
+int64_t g_produced = 0;
+int64_t g_offset_us = 0;
+prph::Features g_q[kQueue];
+int g_q_head = 0, g_q_n = 0;
+int64_t g_q_first = 0;
+std::atomic<uint32_t> g_q_dropped{0};
+// The draw task's: analyses pushed into Core since restart (the index of the next one), and the copy it pushes from.
+int64_t g_pushed = 0;
+prph::Features g_pop;
+std::atomic<int64_t> g_t0_us{0};      // wall time of the latest restart()
+std::atomic<int32_t> g_lag_us{0};     // the envelope minus the restart time: how late a push lands after its show time
+std::atomic<uint32_t> g_stalls{0};
+std::atomic<uint32_t> g_runs{0};      // IDLE_SHOW starts
 std::atomic<bool> g_analysing{false}, g_drawing{false};
+std::atomic<bool> g_gate_open{false};
+std::atomic<float> g_gate_db{0.0f};
+std::atomic<uint32_t> g_gate_opens{0};
+TaskHandle_t g_analyse_task = nullptr, g_draw_task = nullptr;
+std::atomic<bool> g_init_ok{false};
 
 // Per-task timing: last, mean over the last window, max since this IDLE_SHOW started.
 struct Timing {
@@ -79,10 +118,11 @@ struct Timing {
     }
 };
 Timing g_t_analyse, g_t_draw;
-std::atomic<uint32_t> g_draw_late{0};
-std::atomic<uint32_t> g_fps{0};  // frames put on the wire in the last full second
-
-float now_s() { return static_cast<float>(esp_timer_get_time() - g_t0_us.load(std::memory_order_relaxed)) * 1e-6f; }
+std::atomic<uint32_t> g_draw_late{0};     // the draw task woke after its slot (xTaskDelayUntil)
+std::atomic<uint32_t> g_draw_skipped{0};  // show-time slots never drawn (the clock moved on by more than one)
+std::atomic<uint32_t> g_draw_waited{0};   // wakes whose due slot was past the latest analysis's (clamped to it)
+std::atomic<uint32_t> g_draw_held{0};     // wakes with no new slot (the analysis clock had not moved on): no frame sent
+std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last full second
 
 // ---- analysis task (core 0) ------------------------------------------------------------------------------
 int16_t g_raw[kMaxHop];
@@ -90,19 +130,40 @@ float g_samples[kMaxHop];
 prph::Features g_out;
 
 void analyse_task(void*) {
+    // Core::init here, not on the 4 KB main task: its restart() alone needs more stack than that.
+    prph::Core& core = *g_core;
+    g_init_ok = core.init(g_cfg, *g_buf);
+    xSemaphoreGive(g_init_done);
+    if (!g_init_ok) {
+        vTaskDelete(nullptr);
+        return;
+    }
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
-    const int hz = settings().analysis_hz;
-    const size_t hop = mic::kSampleRate / static_cast<uint32_t>(hz);
-    const float dt = static_cast<float>(hop) / static_cast<float>(mic::kSampleRate);
+    const size_t hop = static_cast<size_t>(core.hop());
+    const int hz = core.config().analysis_hz;
+    const int64_t analysis_us = 1000000 / hz;
     const TickType_t period = pdMS_TO_TICKS(1000 / hz);
     ESP_LOGI(TAG, "analysis: %d Hz, hop %u samples, core %d (parked until IDLE_SHOW)", hz, static_cast<unsigned>(hop),
              xPortGetCoreID());
     for (;;) {
         // Parked: no mic, no CPU. The wait times out so the watchdog is fed.
         while (!arbiter::wait_show(kWaitMs)) esp_task_wdt_reset();
+        // A fresh show: under the lock, so the draw task is not inside push or render; it sees the new generation.
+        xSemaphoreTake(g_lock, portMAX_DELAY);
+        core.restart();
+        g_pushed = 0;
+        xSemaphoreTake(g_qlock, portMAX_DELAY);
+        g_t0_us.store(esp_timer_get_time(), std::memory_order_relaxed);
+        ++g_gen;
+        g_produced = 0;
+        g_q_head = g_q_n = 0;
+        g_q_first = 0;
+        xSemaphoreGive(g_qlock);
+        xSemaphoreGive(g_lock);
         const bool mic_ok = mic::start();  // this core: the I2S interrupt lands here
         g_analysing = true;
-        ESP_LOGI(TAG, "IDLE_SHOW: analysis running%s", mic_ok ? "" : " (mic error: silence)");
+        g_gate_open = false;
+        ESP_LOGI(TAG, "IDLE_SHOW: core restarted, analysis running%s", mic_ok ? "" : " (mic error: silence)");
         g_t_analyse.reset();
         TickType_t wake = xTaskGetTickCount();
         while (arbiter::mode() == arbiter::Mode::IdleShow) {
@@ -118,10 +179,37 @@ void analyse_task(void*) {
 
             const int64_t t0 = esp_timer_get_time();
             for (size_t i = 0; i < hop; ++i) g_samples[i] = static_cast<float>(g_raw[i]) * (1.0f / 32768.0f);
-            g_core.feed(g_samples, hop);
-            g_core.analyse(dt, g_out);
-            g_features.publish(g_out);
-            g_t_analyse.add(static_cast<uint32_t>(esp_timer_get_time() - t0), static_cast<uint32_t>(hz));
+            core.feed(g_samples, hop);
+            core.analyse(g_out);
+            const int64_t ready = esp_timer_get_time();
+            g_t_analyse.add(static_cast<uint32_t>(ready - t0), static_cast<uint32_t>(hz));
+            // This analysis's show time is g_produced / hz (Core counts hops): its offset against the wall clock.
+            xSemaphoreTake(g_qlock, portMAX_DELAY);
+            const int64_t offset = ready - g_produced * analysis_us;
+            if (g_produced == 0) {
+                g_offset_us = offset;
+            } else if (offset > g_offset_us + kStallUs) {
+                g_stalls.fetch_add(1, std::memory_order_relaxed);
+                g_offset_us -= kEnvelopeSinkUs;
+            } else {
+                g_offset_us = offset > g_offset_us - kEnvelopeSinkUs ? offset : g_offset_us - kEnvelopeSinkUs;
+            }
+            if (g_q_n == kQueue) {  // the draw task has stopped taking them: the oldest drops
+                g_q_head = (g_q_head + 1) % kQueue;
+                --g_q_n;
+                ++g_q_first;
+                g_q_dropped.fetch_add(1, std::memory_order_relaxed);
+            }
+            g_q[(g_q_head + g_q_n) % kQueue] = g_out;
+            ++g_q_n;
+            ++g_produced;
+            g_lag_us.store(static_cast<int32_t>(g_offset_us - g_t0_us.load(std::memory_order_relaxed)),
+                           std::memory_order_relaxed);
+            xSemaphoreGive(g_qlock);
+            const bool open = core.gate_open();
+            if (open && !g_gate_open.load(std::memory_order_relaxed)) g_gate_opens.fetch_add(1, std::memory_order_relaxed);
+            g_gate_open.store(open, std::memory_order_relaxed);
+            g_gate_db.store(core.gate_db(), std::memory_order_relaxed);
             esp_task_wdt_reset();
         }
         mic::stop();
@@ -131,86 +219,120 @@ void analyse_task(void*) {
 }
 
 // ---- draw task (core 1) ----------------------------------------------------------------------------------
-prph::Features g_latest, g_draw;
-prph::Interpolator g_interp;
-prph::output::Limiter g_lim;
-uint32_t g_seen = 0;
-float g_t_prev = 0.0f;
-
-// PLACEHOLDER: stands in for the real show's picture until prph_core's render is ported. A white bar from LED 0
-// that follows the mic block level, at the minimum visible level; everything else black.
-void placeholder_overlay(int n_virtual, float* rgb) {
-    float level = (mic::block_dbfs() + 70.0f) / 60.0f;
-    level = level < 0.0f ? 0.0f : (level > 1.0f ? 1.0f : level);
-    const int bar = static_cast<int>(level * static_cast<float>(n_virtual) * 0.125f);
-    std::memset(rgb, 0, sizeof(float) * 3 * static_cast<size_t>(n_virtual));
-    for (int i = 0; i < bar; ++i) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = kPlaceholderLevel;
-}
-
-// Renders the frame for show time t into grb.
-void render_frame(float t, int n_virtual, int n_leds, uint8_t* grb) {
-    const Settings& s = settings();
-    const uint32_t seq = g_features.read(g_latest);
-    if (seq != g_seen) {
-        g_seen = seq;
-        g_interp.push(t, g_latest);
+// The slot due at wall time now_us, rendered into grb, or false (held: no slot newer than k_prev is due yet). Slots are
+// k / draw_fps on the analysis clock: wall time maps to it through the envelope (the slot whose time has come: floor).
+// First every queued analysis up to slot k's own (k / draws_per_analysis) is pushed, in order; then k is kept within
+// the latest pushed analysis's draws [ (pushed - 1) x dpa, pushed x dpa ). now_us is the draw grid's own time (the
+// wake, not the moment the code got there), so the slots step by one per wake. Every frame lights one period and a
+// refresh after it is drawn: a constant latency, so each frame lights at its own slot's place on the show clock.
+bool render_slot(int64_t now_us, uint32_t gen, int64_t& k_prev, uint8_t* grb) {
+    prph::Core& core = *g_core;
+    const int fps = core.config().draw_fps;
+    const int64_t dpa = core.draws_per_analysis();
+    bool drawn = false;
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    xSemaphoreTake(g_qlock, portMAX_DELAY);
+    const bool same = gen == g_gen;
+    const bool have_clock = g_produced > 0;
+    const int64_t since = now_us - (g_offset_us + kDrawMarginUs);
+    xSemaphoreGive(g_qlock);
+    int64_t k = same && have_clock && since >= 0 ? since * fps / 1000000 : -1;  // the latest slot whose time has come
+    if (k >= 0) {
+        const int64_t need = k / dpa;  // the analysis slot k follows
+        for (;;) {
+            xSemaphoreTake(g_qlock, portMAX_DELAY);
+            const bool take = g_q_n > 0 && g_q_first <= need;
+            int64_t idx = 0;
+            if (take) {
+                g_pop = g_q[g_q_head];
+                idx = g_q_first;
+                g_q_head = (g_q_head + 1) % kQueue;
+                --g_q_n;
+                ++g_q_first;
+            }
+            xSemaphoreGive(g_qlock);
+            if (!take) break;
+            core.push(g_pop);
+            g_pushed = idx + 1;
+        }
     }
-    g_interp.at(t, g_draw);
-    g_core.render(g_draw, n_virtual, s.mirror, g_buf->rgb);
-    placeholder_overlay(n_virtual, g_buf->rgb);
-    prph::output::finish(g_buf->rgb, n_virtual, n_leds, g_buf->gamma_lut, g_lim, t - g_t_prev, grb);
-    g_t_prev = t;
+    if (k >= 0 && g_pushed > 0) {
+        const int64_t k_lo = (g_pushed - 1) * dpa, k_hi = g_pushed * dpa - 1;
+        if (k > k_hi) g_draw_waited.fetch_add(1, std::memory_order_relaxed);
+        k = k < k_lo ? k_lo : (k > k_hi ? k_hi : k);
+        if (k > k_prev) {
+            if (k_prev >= 0 && k > k_prev + 1) {
+                g_draw_skipped.fetch_add(static_cast<uint32_t>(k - k_prev - 1), std::memory_order_relaxed);
+            }
+            core.render(core.draw_time(k), grb);
+            k_prev = k;
+            drawn = true;
+        }
+    }
+    xSemaphoreGive(g_lock);
+    return drawn;
 }
 
 void draw_task(void*) {
-    const Settings& s = settings();
-    const int n_leds = n_leds_total();
-    const int n_virtual = s.n_virtual < n_leds ? s.n_virtual : n_leds;
-    const uint32_t fps = static_cast<uint32_t>(s.draw_fps);
-    TickType_t period = pdMS_TO_TICKS(1000) / fps;
+    xSemaphoreTake(g_init_done, portMAX_DELAY);  // given back below for start()
+    xSemaphoreGive(g_init_done);
+    if (!g_init_ok) {
+        vTaskDelete(nullptr);
+        return;
+    }
+    prph::Core& core = *g_core;
+    const int fps = core.config().draw_fps;
+    TickType_t period = pdMS_TO_TICKS(1000) / static_cast<TickType_t>(fps);
     if (period < 1) period = 1;
-    const float period_s = static_cast<float>(period) * 1e-3f;
-    g_lim.max_ma = s.max_ma;
-    g_lim.ma_per_led = s.ma_per_led;
-    g_lim.idle_ma_per_led = s.idle_ma_per_led;
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
-    ESP_LOGI(TAG, "draw: %u fps (period %u ms), %d virtual px -> %d LEDs, core %d (parked until IDLE_SHOW)",
-             static_cast<unsigned>(fps), static_cast<unsigned>(period), n_virtual, n_leds, xPortGetCoreID());
+    ESP_LOGI(TAG, "draw: %d fps (period %u ms), %d virtual px -> %d LEDs, core %d (parked until IDLE_SHOW)", fps,
+             static_cast<unsigned>(period), core.config().n_virtual, core.n_leds(), xPortGetCoreID());
     for (;;) {
         // Parked until the mode is IDLE_SHOW and the strip is initialised (ddp_led does leds::init).
         while (!arbiter::wait_show(kWaitMs)) esp_task_wdt_reset();
-        while (!leds::ready()) {
+        while (!leds::ready() && arbiter::mode() == arbiter::Mode::IdleShow) {
             esp_task_wdt_reset();
             vTaskDelay(pdMS_TO_TICKS(20));
         }
-        // Rebase the show clock on every start, against float32 drift over days.
-        g_t0_us.store(esp_timer_get_time(), std::memory_order_relaxed);
         g_runs.fetch_add(1, std::memory_order_relaxed);
         g_t_draw.reset();
-        g_t_prev = 0.0f;
-        g_seen = 0;
-        g_interp = prph::Interpolator();
         g_drawing = true;
         ESP_LOGI(TAG, "IDLE_SHOW: drawing");
 
-        int cur = 0;
-        int64_t t0 = esp_timer_get_time();
-        render_frame(now_s(), n_virtual, n_leds, g_grb[cur]);  // the first frame, before anything is on the wire
-        g_t_draw.add(static_cast<uint32_t>(esp_timer_get_time() - t0), fps);
+        uint32_t gen = 0;
+        int64_t k_prev = -1;
+        int ready = 0;           // the buffer holding the next frame to send ...
+        bool have_ready = false;  // ... if there is one
         TickType_t wake = xTaskGetTickCount();
+        const TickType_t wake0 = wake;
+        const int64_t wake0_us = esp_timer_get_time();  // the grid's wall time: wake0_us + (wake - wake0) ms
         int64_t sec_start = esp_timer_get_time();
         uint32_t sec_frames = 0;
         while (arbiter::mode() == arbiter::Mode::IdleShow) {
-            const bool sent = leds::begin_as(arbiter::Source::Show, g_grb[cur]);  // strip mutex held if true
-            // Render the next frame while this one is on the wire.
-            t0 = esp_timer_get_time();
-            render_frame(now_s() + period_s, n_virtual, n_leds, g_grb[cur ^ 1]);
-            g_t_draw.add(static_cast<uint32_t>(esp_timer_get_time() - t0), fps);
+            xSemaphoreTake(g_lock, portMAX_DELAY);
+            const uint32_t now_gen = g_gen;
+            xSemaphoreGive(g_lock);
+            if (now_gen != gen) {  // a restart: a new show, a new clock
+                gen = now_gen;
+                k_prev = -1;
+                have_ready = false;
+            }
+            const bool sent = have_ready && leds::begin_as(arbiter::Source::Show, g_grb[ready]);  // strip mutex if true
+            // The next frame, rendered while this one is on the wire: it goes out at the next wake.
+            const int64_t t0 = esp_timer_get_time();
+            const int64_t grid_us = wake0_us + static_cast<int64_t>(wake - wake0) * (1000 / configTICK_RATE_HZ) * 1000;
+            const bool drawn = render_slot(grid_us, gen, k_prev, g_grb[ready ^ 1]);
+            if (drawn) {
+                g_t_draw.add(static_cast<uint32_t>(esp_timer_get_time() - t0), static_cast<uint32_t>(fps));
+            } else {
+                g_draw_held.fetch_add(1, std::memory_order_relaxed);
+            }
             if (sent) {
                 leds::end_tx();
                 ++sec_frames;
             }
-            cur ^= 1;
+            if (drawn) ready ^= 1;
+            have_ready = drawn;
             const int64_t now = esp_timer_get_time();
             if (now - sec_start >= 1000000) {
                 g_fps.store(sec_frames, std::memory_order_relaxed);
@@ -225,40 +347,70 @@ void draw_task(void*) {
         ESP_LOGI(TAG, "left IDLE_SHOW: draw parked");
     }
 }
+
+unsigned long stack_free(TaskHandle_t t) {
+    return t == nullptr ? 0ul : static_cast<unsigned long>(uxTaskGetStackHighWaterMark(t));
+}
 }  // namespace
 
 bool start() {
-    g_buf = static_cast<prph::Buffers*>(heap_caps_calloc(1, sizeof(prph::Buffers), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    uint8_t* second = static_cast<uint8_t*>(
-        heap_caps_calloc(1, static_cast<size_t>(3 * prph::kMaxLeds), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    if (g_buf == nullptr || second == nullptr) {
-        ESP_LOGE(TAG, "show buffers (%u B + grb) could not be allocated: no on-device show",
-                 static_cast<unsigned>(sizeof(prph::Buffers)));
-        heap_caps_free(g_buf);
-        heap_caps_free(second);
-        g_buf = nullptr;
+    g_cfg = core_config();
+    // Core::init (on the analysis task) constructs Buffers in place: raw storage is enough. Never freed.
+    g_buf = static_cast<prph::Buffers*>(heap_caps_malloc(sizeof(prph::Buffers), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (g_buf == nullptr) {
+        ESP_LOGE(TAG, "Buffers (%u B) could not be allocated (largest block %u B): no on-device show",
+                 static_cast<unsigned>(sizeof(prph::Buffers)),
+                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
         return false;
     }
+    g_core = ::new (static_cast<void*>(g_core_mem)) prph::Core();
     g_grb[0] = g_buf->grb;
-    g_grb[1] = second;
-    g_core.init(core_config(), *g_buf);
+    g_lock = xSemaphoreCreateMutex();
+    g_qlock = xSemaphoreCreateMutex();
+    g_init_done = xSemaphoreCreateBinary();
     capture::init();
-    heap_mark("show");
-    ESP_LOGI(TAG, "Buffers %u B in internal RAM (+ a second grb buffer)", static_cast<unsigned>(sizeof(prph::Buffers)));
-    if (xTaskCreatePinnedToCore(analyse_task, "hy_analyse", kAnalyseStack, nullptr, kPriority, nullptr, kAnalyseCore) !=
-            pdPASS ||
-        xTaskCreatePinnedToCore(draw_task, "hy_draw", kDrawStack, nullptr, kPriority, nullptr, kDrawCore) != pdPASS) {
-        ESP_LOGE(TAG, "the show tasks could not be created");
+    if (g_lock == nullptr || g_qlock == nullptr || g_init_done == nullptr ||
+        xTaskCreatePinnedToCore(analyse_task, "hy_analyse", kAnalyseStack, nullptr, kPriority, &g_analyse_task,
+                                kAnalyseCore) != pdPASS) {
+        ESP_LOGE(TAG, "the analysis task could not be created");
         return false;
     }
+    xSemaphoreTake(g_init_done, portMAX_DELAY);  // Core::init has run on hy_analyse
+    xSemaphoreGive(g_init_done);                 // for the draw task
+    if (!g_init_ok) {
+        ESP_LOGE(TAG, "Core::init refused the config (analysis %d Hz, draw %d fps, %d virtual, LEDs %d + %d): no show",
+                 g_cfg.analysis_hz, g_cfg.draw_fps, g_cfg.n_virtual, g_cfg.n_leds[0], g_cfg.n_leds[1]);
+        return false;
+    }
+    if (xTaskCreatePinnedToCore(draw_task, "hy_draw", kDrawStack, nullptr, kPriority, &g_draw_task, kDrawCore) !=
+        pdPASS) {
+        ESP_LOGE(TAG, "the draw task could not be created");
+        return false;
+    }
+    heap_mark("show");
+    ESP_LOGI(TAG, "Core %u B in .bss, Buffers %u B on the heap; draw %d fps, brightness %.3f, silence gate %s",
+             static_cast<unsigned>(sizeof(prph::Core)), static_cast<unsigned>(sizeof(prph::Buffers)), g_cfg.draw_fps,
+             static_cast<double>(g_cfg.brightness), g_cfg.silence_gate ? "on" : "off");
     return true;
 }
 
 void status_json(JsonW& j) {
     j.obj("show");
-    j.kv("placeholder", true);  // the picture is a mic bar, not the real show: prph_core's render is a stub
-    j.kv("stub_core", true);
-    j.kv("started", g_buf != nullptr);
+    const bool ok = g_init_ok.load();
+    j.kv("started", ok);
+    if (ok) {
+        const prph::Config& c = g_core->config();
+        j.kv("analysis_hz", c.analysis_hz);
+        j.kv("hop", g_core->hop());
+        j.kv("n_virtual", c.n_virtual);
+        j.kv("n_leds", g_core->n_leds());
+        j.kvf("brightness", c.brightness, 3);
+        j.kv("inertia", c.inertia);
+        j.kv("dither", c.dither);
+        j.kv("swarm", c.swarm);
+        j.kv("wide_hits", c.wide_hits);
+        j.kv("silence_gate", c.silence_gate);
+    }
     j.kv("runs", static_cast<unsigned long>(g_runs.load()));
     j.kv("analysing", g_analysing.load());
     j.kv("drawing", g_drawing.load());
@@ -267,7 +419,21 @@ void status_json(JsonW& j) {
     g_t_analyse.json(j, "us_analysis");
     g_t_draw.json(j, "us_draw");
     j.kv("draw_late", static_cast<unsigned long>(g_draw_late.load()));
-    j.kv("seqlock_retries", static_cast<unsigned long>(g_features.retries()));
+    j.kv("draw_skipped", static_cast<unsigned long>(g_draw_skipped.load()));
+    j.kv("draw_held", static_cast<unsigned long>(g_draw_held.load()));
+    j.kv("draw_waited", static_cast<unsigned long>(g_draw_waited.load()));
+    j.kv("queue_dropped", static_cast<unsigned long>(g_q_dropped.load()));
+    j.kvf("push_lag_ms", static_cast<float>(g_lag_us.load()) * 1e-3f, 2);
+    j.kv("stalls", static_cast<unsigned long>(g_stalls.load()));
+    j.kv("gate_open", g_gate_open.load());
+    j.kvf("gate_db", g_gate_db.load(), 1);
+    j.kv("gate_opens", static_cast<unsigned long>(g_gate_opens.load()));
+    j.obj("stack_free_min");  // bytes never used (uxTaskGetStackHighWaterMark)
+    j.kv("hy_analyse", stack_free(g_analyse_task));
+    j.kv("hy_analyse_size", static_cast<unsigned long>(kAnalyseStack));
+    j.kv("hy_draw", stack_free(g_draw_task));
+    j.kv("hy_draw_size", static_cast<unsigned long>(kDrawStack));
+    j.end_obj();
     j.end_obj();
 }
 

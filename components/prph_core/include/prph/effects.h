@@ -1,0 +1,155 @@
+// prph::effects -- port of prph_strk/wled_effects.py `render` and the helpers the [wled] defaults use: shadows and their
+// movement, the melody sway (pinned), the bass walk, the groove's surges, the rainbow, the music's colours (key/chord,
+// colour_clock off; the old wheel is a setting), the harmony tints, ticks and their rings, the crash flash, the drop,
+// and the melody glow (a setting, off). See the .cpp for the order-sensitive layer order and what is left out.
+//
+// The wide hits' constellation (or, with `interlace`, the interlaced animation), the swarm, and the spark queue keyed on
+// show time live in the ticks' glow; `inertia` adds the springs (ShowSprings), the tick rise buffer and the sprung
+// ring, crash, surge, swell, flash, shadows and hue.
+//
+// Float only, no allocation: EffectState owns every array (fixed capacity kMaxPixels), the caller owns the output.
+#pragma once
+
+#include <cstdint>
+
+#include "prph/features.h"
+#include "prph/inertia.h"
+
+namespace prph::effects {
+
+constexpr int kMaxPixels = 288;     // the most pixels render() draws (2 x 144 virtual, or every LED of a 288-LED strip)
+constexpr int kQueueMax = prph::wled_effects::WIDE_QUEUE_MAX;  // sparks waiting for their frame; past this the oldest drop
+constexpr int kMaxKernel = 2 * 24 + 1;  // the widest blur kernel: ceil(3 * 0.027 * (288 - 1)) = 24 taps each side
+
+// A distance in waves that grows without bound (the shadows' flow), kept as whole waves plus a fraction in [0, 1) so
+// float precision does not erode as a song goes on. Everything drawn from it is periodic in the wave (the shadows),
+// and the rainbow reads only its per-frame change.
+struct Wave {
+    int32_t whole = 0;
+    float frac = 0.0f;
+    void add(float d);
+};
+
+// One queued spark (wled_effects.Spark): due at show time t_due (a double, as the Python's: the due test is exact to 1e-6 s
+// whatever the show time), a Gaussian of `sigma` and `amount` at `x`. A glint is lit for one draw frame and never stored.
+struct Spark {
+    double t_due = 0.0;
+    float x = 0.0f, amount = 0.0f, sigma = 0.0f;
+    bool glint = false;
+};
+
+// The springs inertia draws with (wled_effects.ShowSprings). The amplitudes start at 0, the shadows and the colour unset
+// (they start where they first are).
+struct ShowSprings {
+    inertia::Spring ring{prph::wled_effects::RING_T, 1.0f, 0.0f};
+    inertia::Spring crash{prph::wled_effects::CRASH_T, 1.0f, 0.0f};
+    inertia::Spring surge{prph::wled_effects::SURGE_T, 1.0f, 0.0f};
+    inertia::Spring swell{prph::wled_effects::SURGE_T, 1.0f, 0.0f};
+    inertia::Spring flash{prph::wled_effects::SURGE_T, 1.0f, 0.0f};
+    inertia::Spring shadow{prph::wled_effects::SHADOW_T};   // its error is kept as whole waves and a part (see drawn_*)
+    inertia::CircularSpring hue{prph::wled_effects::MUSIC_HUE_T};
+};
+
+// Slow accumulators (wled_effects.EffectState), one per show. A default-constructed one is a fresh show. Fields the
+// carried defaults never touch (the SHADOW_INFO mapping, the chord-change sway clock) are not here.
+struct EffectState {
+    float bass_slow = 0.0f;
+    float chase_phase = 0.0f;
+    float chase_travel = 0.0f;       // the beat clock in waves, kept mod 2 (only sin(pi x) and a period-1 swing read it)
+    Wave shadow_flow;                // how far the shadows have flowed (the wild share of the travel, signed)
+    float flow_dir = 1.0f;           // +1 toward the treble end, -1 back; a drop flips it
+    // The shadows' shift (flow + calm sway + walk + melody) as the Python's one number: whole waves and a part.
+    int32_t shift_whole = 0;
+    float shift_part = 0.0f;
+    float offset_amp = 0.0f;         // 0..1, eased: how far each shadow may sit off the shared clock
+    float band_lead[3] = {0.0f, 0.0f, 0.0f};
+    bool have_chase_speed = false;   // chase_speed is None until the first frame
+    float chase_speed = 0.0f;        // waves per second, eased
+    float surge = 0.0f;
+    float last_hit = 0.0f;
+    float walk_waves = 0.0f;
+    float melody_waves = 0.0f;
+    float flow_give = 1.0f;
+    bool have_sound = false;
+    float sound = 0.0f;              // the sound's brightness (Timbre.centroid), eased
+    Wave beat_flow;                  // the flow as if no melody led ...
+    int32_t beat_whole = 0;          // ... and the shadows' shift so, without the melody's own move: the rainbow's pace
+    float beat_part = 0.0f;
+    bool have_beat_from = false;
+    int32_t beat_from_whole = 0;
+    float beat_from_part = 0.0f;
+    bool have_rainbow_from = false;
+    int32_t rainbow_from_whole = 0;
+    float rainbow_from_part = 0.0f;
+    float rainbow_pace = 0.0f;
+    float rainbow_push = 0.0f;
+    // The Python holds `freeze_until = t + FREEZE_S` and tests `t < freeze_until`; here the start is kept and the test is
+    // `t - start < FREEZE_S`: the same decision, exact in float32 where a rounded sum would flip it by an ulp.
+    bool freezing = false;
+    float freeze_from = 0.0f;
+    float pending_snap = 0.0f;
+    int snaps_left = 0;
+    float warm = 0.0f;
+    float tension = 0.0f;
+    float last_entrance = 0.0f;
+    float solo_held = 0.0f;
+    float solo = 0.0f;
+    bool have_hue_vec = false;
+    float hue_x = 0.0f, hue_y = 0.0f;   // the base hue as a point on the unit circle, eased
+    bool have_last_t = false;
+    float last_t = 0.0f;
+    int32_t frame = 0;
+
+    // Per-pixel layers: the hits' fading glow, and the melody glow with its smear (None while the option is off).
+    int tick_n = 0;                  // the pixel count tick_glow was last drawn at (0: not yet)
+    float tick_glow[kMaxPixels] = {};
+    bool have_melody_glow = false;
+    int melody_glow_n = 0;
+    float melody_glow[kMaxPixels] = {};
+    bool have_glow_x = false;
+    float glow_x = 0.0f;
+
+    // The spark queue (time-keyed, oldest first), the scatter's hash count, the swarm's last phase and bpm.
+    int pending_n = 0;
+    Spark pending[kQueueMax];
+    int32_t bursts = 0;
+    float swarm_phase = -1.0f;
+    float swarm_bpm = 0.0f;
+    // How the show is drawn ([wled] fps, inertia, and the interlaced wide hit that rides on it): set before the first frame.
+    int draw_fps = prph::wled_effects::TUNED_FPS;
+    bool inertia = false;
+    bool interlace = false;
+    // Inertia's state: the springs; the hits not yet drained into tick_glow; the drop's lift before its spring; where the
+    // shadows are drawn (whole waves + a part, sprung toward shift_*); the rainbow's push not yet built up.
+    ShowSprings springs;
+    float tick_in[kMaxPixels] = {};
+    float surge_raw = 0.0f;
+    bool have_drawn = false;
+    int32_t drawn_whole = 0;
+    float drawn_part = 0.0f;
+    float rainbow_in = 0.0f;
+
+    // Scratch the frame needs and does not keep (here so render() never allocates).
+    int kernel_n = 0;                // the pixel count the blur kernels were built for (0: not yet)
+    int kernel_r[2] = {0, 0};
+    float kernel[2][kMaxKernel] = {};
+    float x[kMaxPixels] = {};
+    float glow_out[kMaxPixels] = {};  // inertia: the glow as drawn (the stored one is never clipped, and glints are not in it)
+    float ring[kMaxPixels] = {};
+    float blur_a[kMaxPixels] = {};
+    float blur_b[kMaxPixels] = {};
+};
+
+// One frame: n pixels (1..kMaxPixels), rgb = n x 3 floats 0..1 (R, G, B interleaved). Mirrored, pixel i equals n-1-i.
+void render(const Features& f, int n, bool mirror, EffectState& state, float* rgb);
+
+// Move the show clock the state holds back by `s` seconds (Core's show-time rebase; s a multiple of the colour clock's
+// PALETTE_PERIOD_S): the last frame's time, the freeze's start and every queued spark's due time. render() reads only
+// differences of these with Features.t (and t mod PALETTE_PERIOD_S), so a frame drawn after the rebase is the same.
+void rebase(EffectState& state, float s);
+
+// np.interp(linspace(0, 1, n_leds), linspace(0, 1, n_virtual), column) for the three columns of an n_virtual x 3 frame:
+// the virtual-pixel frame stretched linearly onto the strip, as tools/esp_profile.py does before the output stage.
+void upsample(const float* rgb, int n_virtual, int n_leds, float* out);
+
+}  // namespace prph::effects

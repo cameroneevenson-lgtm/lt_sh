@@ -112,7 +112,7 @@ size_t render(char* buf, size_t cap) {
     arbiter::status_json(j);  // mode, idle_show, last_nonblack_ms_ago, transitions
     j.kv("presses", button::presses());
     button::status_json(j);
-    hybrid_show::status_json(j);  // show: placeholder, fps, us_analysis, us_draw
+    hybrid_show::status_json(j);  // show: fps, us_analysis, us_draw, the silence gate, stack marks
     j.end_obj();
 #endif
 #else
@@ -147,7 +147,7 @@ size_t render(char* buf, size_t cap) {
 
 void log_line() {
     // The same document /status serves, one line, so a console log alone carries the numbers.
-    constexpr size_t kBytes = 8192;
+    constexpr size_t kBytes = 6144;  // the document is ~3.5 KB (2026-10-28)
     char* buf = static_cast<char*>(heap_caps_malloc(kBytes, kInternal));
     if (buf == nullptr) return;
     render(buf, kBytes);

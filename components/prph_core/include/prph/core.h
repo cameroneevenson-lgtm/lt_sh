@@ -1,33 +1,177 @@
-// prph::Core -- the analysis + render spine, in the order of WledShow._frame's mono path (plan "Architecture").
-// STUB: init/feed/analyse/render run but yield the silent frame; the leaf ports (tasks 6-23) fill them in.
+// prph::Core -- the show on the device: the analysis in tools/esp_profile.py EspShow's order (WledShow._steps' mono path)
+// and the draw (EspShow.draw), parity-checked against the Python frame for frame (tools/build_core.py's G2).
+//
+// The firmware's calls:
+//   once:       Core core (static or heap: sizeof(Core) bytes);  Buffers* buf (heap_caps_malloc, sizeof(Buffers) bytes)
+//               core.init(cfg, *buf)               -> false on a Config it cannot run (nothing else allocates, ever)
+//   each time the show starts (IDLE_SHOW entered):  core.restart()   -- a fresh show, as the Python's `_ears()`: every
+//               analyser, the clocks, the effect state, the dither, the limiter and the interpolator; show time 0
+//   analysis task, per hop of hop() samples (cfg.sample_rate / cfg.analysis_hz: 441 at 50 Hz, 882 at 25 Hz):
+//               core.feed(mic samples as -1..1 floats, n)   -- any chunking; times cfg.gain
+//               core.analyse(f)                             -- one analysis step on what was fed
+//               { lock } core.push(f) { unlock }            -- hand it to the draw side
+//   draw task, per frame:
+//               { lock } core.render(t, grb) { unlock }     -- t = seconds since restart() (draw k at k / draw_fps), grb =
+//               n_leds() x 3 bytes in G R B wire order (output 0's pixels first, then output 1's); two buffers let one
+//               transmit while the next is drawn
+//
+// Threading: feed and analyse touch only the analysis state (Core's members and Buffers' FFT scratch); push and render
+// touch only the draw state (the interpolator, Buffers' effect state, dither, limiter, rgb). One lock around push and
+// render is all two tasks need. restart() and init() must run with both tasks parked.
+//
+// Time: the analysers get the Python's dt (1 / analysis_hz; the clocks whose window edges fall on frame edges take it as
+// a double and sum it as the Python's float64 does, so those edges go the Python's way). The analysis times are
+// k0 / draw_fps as in the profile, kept as whole analyses since restart(). Two rebases keep the float clocks small over an
+// all-night show, both invisible to what is drawn:
+//  - the analysis clock (OnsetDetector's now, handed on as a float, and the times the TempoTracker and the Kalman clock
+//    store from it) moves back by kRebaseS (1024 s, a power of two: exact) once it passes 2 x kRebaseS, all three
+//    together. Mood, Entrance and Ticks keep their own double clocks, which need none, and nothing compares them with it.
+//  - the show time (Features.t, the interpolator, the effect state's frame time, freeze and queued sparks) moves back by
+//    kShowRebaseS (240 s: two turns of the colour clock, a whole number of analyses and draws) once it passes twice that,
+//    so a float show time keeps 3e-5 s resolution.
+//
+// Silence gate (cfg.silence_gate, device only, OUTSIDE parity: the Python has no counterpart and every parity run has it
+// off): the raw (pre-gain) samples are windowed every analysis and their power over the 55 Hz-11 kHz bins is compared with
+// the room floor measured at calibration (MIC_FLOOR_DB, prph_mic_curve.h, scaled to the 1024-point spectrum). The gate opens
+// when the sound stands kGateOpenDb over the floor and closes after kGateHoldS under kGateCloseDb; while it is closed the
+// analysers are fed zeros, so the show sees the digital silence the PC's loopback gives (SILENCE_RMS fires, the levels fade,
+// the mood falls). The decision applies from the next hop on (one hop of latency). It starts closed. Costs one more
+// 1024-point FFT per analysis. Checked on the unit through /status (Core::gate_open, Core::gate_db).
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
+#include "prph/analyzer.h"
+#include "prph/bar_tracker.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
+#include "prph/crash_contrast.h"
 #include "prph/features.h"
+#include "prph/harmony.h"
+#include "prph/interpolator.h"
+#include "prph/kalman.h"
+#include "prph/mood.h"
+#include "prph/onset.h"
+#include "prph/pitch.h"
+#include "prph/tempo.h"
+#include "prph/ticks.h"
+#include "prph/timbre.h"
+#include "prph/wide_hits.h"
 
 namespace prph {
 
+constexpr double kShowRebaseS = 240.0;                  // 2 x wled_effects::PALETTE_PERIOD_S
+constexpr int kTimbreHistFrames = 17;                   // timbre_hpss_frames at 50 Hz, the fastest analysis
+constexpr float kGateOpenDb = 6.0f;                     // silence gate: open this far over the room floor ...
+constexpr float kGateCloseDb = 3.0f;                    // ... close under this ...
+constexpr float kGateHoldS = 1.0f;                      // ... once it has stayed under it this long
+
+// What an analysis read beyond Features: the parity harness's extra fields (tools/esp_profile.py EXTRAS).
+struct Probe {
+    float flux = 0.0f;              // OnsetDetector.flux
+    float rise = 0.0f;              // OnsetDetector.rise (NaN until measured)
+    float rms_db = 0.0f;            // Analyzer.rms_db
+    float density = 0.0f;           // Mood.density
+    float chroma_now[12] = {};      // the timbre's chroma of this frame
+    Harmony harmony;                // chord and key (their names are the profile's `chord` and `key`)
+    int n_events = 0;               // the Kalman clock's events this frame
+    ClockEvent events[kMaxClockEvents] = {};
+    float melody_pitch = 0.0f;      // MIDI or NaN
+    int melody_notes = 0;
+    float walk_note = 0.0f;         // MIDI or NaN
+    float walk_pitch = 0.0f;
+    int walk_steps = 0;
+};
+
 class Core {
 public:
-    // buf must outlive the Core and is owned by the caller.
-    void init(const Config& cfg, Buffers& buf);
-    // Append n samples (floats in -1..1) to the ring, times cfg.gain.
-    void feed(const float* samples, size_t n);
-    // One analysis step of dt seconds; fills out.
-    void analyse(float dt, Features& out);
-    // Draw one frame into rgb (n_virtual x 3, 0..1). mirror folds the second half onto the first.
-    void render(const Features& f, int n_virtual, bool mirror, float* rgb) const;
+    // Builds the tables (curves, gamma) and constructs `buf` in place, then restart(). False (and nothing to run) on a
+    // Config outside what the port carries: analysis_hz 1..50 dividing sample_rate and draw_fps, n_virtual 1..288, the
+    // two outputs 1..288 pixels together, wide_window 512, timbre_bands 1..128.
+    bool init(const Config& cfg, Buffers& buf);
+    // A fresh show (the Python's `_ears()`): show time 0, every analyser, clock and draw state as new. Keeps the tables.
+    void restart();
 
-    float elapsed() const { return t_; }
+    // Samples (-1..1) in any chunking: times cfg.gain into the analysers' windows; the wide hits step as they arrive.
+    void feed(const float* samples, size_t n);
+    // One analysis step (1 / analysis_hz s) on what was fed; `out` gets its Features (Features.t its show time).
+    void analyse(Features& out);
+    // Hands an analysis to the draw side (the interpolator). Every analysis, in order.
+    void push(const Features& f);
+    // The frame for show time t (seconds since restart(), at or after the latest push): n_leds() x 3 bytes, G R B.
+    void render(double t, uint8_t* grb);
+
+    // Recurring numbers.
+    int hop() const { return hop_; }
+    int n_leds() const { return n_leds_; }
+    int draws_per_analysis() const { return cfg_.draw_fps / cfg_.analysis_hz; }
+    double draw_time(int64_t k) const { return static_cast<double>(k) / static_cast<double>(cfg_.draw_fps); }
+    int64_t analyses() const { return analyses_; }          // since restart()
+    const Config& config() const { return cfg_; }
+    const Probe& probe() const { return probe_; }           // the latest analysis's extras
+    bool gate_open() const { return gate_open_; }
+    float gate_db() const { return gate_db_; }              // the latest hop's power over the room floor, dB
+
+    // The two rebases (normally automatic, see above); public so a test can force one.
+    void rebase_analysis_clock();
+    void rebase_show_clock();
 
 private:
+    void gate_measure();
+    void forward(const float* samples, size_t n);
+
     Config cfg_;
     Buffers* buf_ = nullptr;
-    size_t ring_pos_ = 0;
-    float t_ = 0.0f;
+    int hop_ = 0;
+    int n_leds_ = 0;
+    float dt_ = 0.04f;
+
+    // the analysers (EspShow's), in the order analyse() steps them
+    Analyzer analyzer_;
+    OnsetDetector onsets_;
+    TimbreMeter timbre_;
+    TimbreFrame timbre_out_{};
+    float timbre_history_[kTimbreHistFrames * kTimbreMaxBands];
+    KalmanClock kalman_;
+    TempoTracker tempo_;
+    BarTracker bars_;
+    Ticks ticks_;
+    HarmonyTracker harmony_;
+    Entrance entrance_;
+    Mood mood_;
+    Crash crash_;
+    PitchSpectrum pitch_;
+    BassWalk walk_;
+    Melody melody_;
+    WideHits wide_;
+    bool wide_found_ = false;   // the strongest wide hit since the last analysis
+    WideHit wide_hit_{};
+    Contrast contrast_;
+
+    // the mic curve at each spectrum's bins (unity: nullptr)
+    float curve1024_[kAnalyzerBins];
+    float curve2048_[kPitchBins];
+    float curve512_[kWideBins];
+
+    // the silence gate
+    float gate_buf_[kAnalyzerWindow];   // the latest raw samples, a ring
+    int gate_head_ = 0;
+    float gate_floor_[kAnalyzerBins];   // the room floor's power at each bin (0: outside the calibrated bands)
+    float gate_floor_sum_ = 0.0f;
+    bool gate_open_ = false;
+    float gate_quiet_s_ = 0.0f;
+    float gate_db_ = 0.0f;
+
+    // time
+    int64_t analyses_ = 0;           // analyses since restart()
+    int64_t show_epoch_ = 0;         // show-time rebases so far (the analysis side's count) ...
+    int64_t draw_epoch_ = 0;         // ... and the draw side's
+    Probe probe_;
+
+    // the draw side
+    Interpolator interp_;
+    Features drawn_;
 };
 
 }  // namespace prph

@@ -8,12 +8,13 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
 - Plan, budgets, gates and the trial/revert procedure: `prph_strk/docs/ESP32_PORT_PLAN.md`.
 - Branch `wled-reference` (and this branch's history before the first lt_sh commit): upstream WLED
   `main` at 20e7a71 plus all tags, reference only. It lives on origin: `git fetch origin wled-reference`.
-- The desk unit runs the **`ddp` build** day to day: a DDP receiver for the PC tray's show in place of WLED
-  (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding).
+- The desk unit runs the **`hybrid` build** day to day (below): the DDP receiver for the PC tray's show in place of
+  WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
+  is idle and `idle_show` is on.
 
-Status: **G1a skeleton**. Ethernet, `/status`, `/capture`, `/ota` with rollback, the two LED outputs with the
-startup sweep, the PDM reader and the G1b benchmarks build; `prph_core`'s `analyse`/`render` are still stubs.
-Nothing here has run on hardware yet (G1b). The `ddp` variant (the DDP receiver, below) builds; not yet flashed.
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `5e9fed5` + the shared FFT
+twiddles). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
+builds and links, but has not run on the unit since.
 
 ## Layout
 
@@ -53,9 +54,7 @@ under 30 s. A build dir keeps its `sdkconfig`, so a changed `sdkconfig.defaults`
 variant only with `--clean`.
 
 Re-vendor the core after a prph_strk change: `python tools\vendor_core.py [--rev <sha>]`, then build.
-The copy here is prph_strk `84edc4f`. Newer prph_core (from `f019e85`) does not yet configure as an IDF
-component: its `file(GLOB ... CONFIGURE_DEPENDS)` fails when IDF runs the component's CMakeLists in script mode,
-and `src/onset.cpp` trips IDF's `-Werror=maybe-uninitialized`. Both are fixed in prph_strk, not here.
+The copy here is named in `components/prph_core/VENDORED_FROM.txt` (and `/status` `fw.prph_core`).
 
 ## On the unit (Cameron only; see the plan's "Build, flash, trial, revert" for the whole trial and the revert)
 
@@ -124,12 +123,33 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
 - **Show tasks** (`hy_analyse` core 0, `hy_draw` core 1, priority 5) are created once and parked on an event group
   outside IDLE_SHOW (no mic CPU: `mic::stop()` disables the I2S channel, `start()` re-enables it). The draw task renders
   the next frame into the second grb buffer while the first is on the wire; show time rebases at each start.
-- **The picture is a PLACEHOLDER** (a minimum-level white bar following the mic) until prph_core's render is ported;
-  `/status` `hybrid.show.placeholder` says so.
+- **The show is prph::Core** (prph_strk's prph_core). `Core::init` once at boot on `hy_analyse` (its `restart()` needs
+  more than the 4 KB main task); `restart()` on every IDLE_SHOW start (under the lock); per hop of 441 samples (50 Hz)
+  `feed` -> `analyse` -> a 3-deep queue. Config = Cameron's live PC look: inertia (+ interlace), dither, brightness 0.35,
+  wide hits (512), no swarm, the mic curve and `MIC_GAIN`, the silence gate on; 288 virtual pixels on 144 + 144 LEDs
+  (output 1 not fitted), mirror off.
+- **One clock, the mic's.** Core stamps analysis j at j / 50 s (a count of hops). Each analysis's wall time minus its
+  show time is an offset; their upper envelope (sinking 20 us per analysis, so it follows the mic's ppm drift: this
+  unit's mic measured -36..-140 ppm over 1-minute runs, too short to settle the number) maps wall time to show time.
+  `hy_draw` wakes on a fixed 1/draw_fps grid, takes the slot k due at the wake (envelope + 2 ms + k / fps, floor),
+  pushes each queued analysis up to slot k's own, then renders slot k (`push` and `render` on one task, under the lock).
+  So no slot is lost to an early analysis, every frame lights one period + a refresh after it is drawn (a constant
+  latency), and esp_timer and the mic never drift apart. `/status` counts `draw_skipped`, `draw_held`, `draw_waited`,
+  `queue_dropped`, `stalls`, and `push_lag_ms` (the envelope after the restart); `mic.run` is samples / esp_timer since
+  the mic started (`ppm`).
+- **RAM.** Core (116,224 B) is raw storage in `.bss`, constructed at boot; Buffers (38,728 B) is one heap allocation at
+  boot. Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
+  internal RAM, the 0x3FFE0000 bank, is heap only). prph_core's shared FFT twiddles (`417d431`) and in-place FFT
+  (`249e67c`) took 13.5 KB off Core and 14 KB off Buffers. The `/capture` stream buffer (16 KB) exists only while a
+  capture runs; `/status` renders into 6 KB (the document is ~3.5 KB).
+- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1`** (any subset; local subnet only; all values checked
+  before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is configured once,
+  at boot. `draw_fps` must be a multiple of the analysis rate (50).
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
 - **`POST /button[?set=0|1]`** is the test hook for the physical button (local subnet only; same code path through the
   button task). `/status` `hybrid`: `mode`, `idle_show`, `presses`, `last_nonblack_ms_ago`, `transitions`, `button`,
-  `show` (`fps`, `us_analysis`, `us_draw` last/avg/max since the show started).
+  `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
+  `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
 **Last good (2026-10-28 night):** `dist/lt_sh_87a5faa833_hybrid.bin` (486,080 B), flashed over `/ota`, valid after
 three restarts. PC mode measured with `fps_test` at 1/255 blue: displayed 62 / 102 / 152 / 202 fps for 60 / 100 / 150 /
@@ -140,9 +160,10 @@ three restarts. PC mode measured with `fps_test` at 1/255 blue: displayed 62 / 1
 ## Settings
 
 Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaults); NVS namespace `lt_sh`
-overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (144), `max_ma`
-(2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (25 or 50), `mic_right`
-(PDM slot, left by default). Nothing writes NVS yet (no `POST /settings`).
+overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (288), `max_ma`
+(2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (50, or 25), `mic_right`
+(PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35) and
+`gate` (on), the last three written by `POST /settings`.
 
 ## Float flags
 
