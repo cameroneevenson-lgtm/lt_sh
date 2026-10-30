@@ -16,7 +16,7 @@
 #include "prph/inertia.h"
 
 // PRPH_GLOW_COLOUR (compile-time, default 1): 0 leaves the coloured melody glow (Config::melody_glow_colour) out of the
-// build, and with it EffectState's per-pixel trail colour and its blur kernel (3,880 B of Buffers). Core::init then refuses
+// build, and with it EffectState's per-pixel trail colour (3,456 B of Buffers; the blur kernel stays: colour_hits uses it). Core::init then refuses
 // a config that asks for it; the white melody glow is unchanged. The host builds keep it; lt_sh builds with 0 (heap).
 #ifndef PRPH_GLOW_COLOUR
 #define PRPH_GLOW_COLOUR 1
@@ -60,7 +60,7 @@ struct ShowSprings {
 };
 
 // Slow accumulators (wled_effects.EffectState), one per show. A default-constructed one is a fresh show. Fields the
-// carried defaults never touch (the SHADOW_INFO mapping, the chord-change sway clock) are not here.
+// carried defaults never touch (the SHADOW_INFO mapping) are not here.
 struct EffectState {
     float bass_slow = 0.0f;
     float chase_phase = 0.0f;
@@ -129,6 +129,26 @@ struct EffectState {
     bool have_glow_rgb = false;
     float glow_rgb[kMaxPixels * 3] = {};
 #endif
+    // [wled] spark_width / colour_hits / clear_hits (set by Core::restart; off). hit_hue: colour_hits' flash hue per pixel for
+    // this frame (the flash is hsv(h, HIT_SAT, 1) where it is used). hit_gap / hit_pace / hit_tau / hit_last_t: clear_hits'
+    // eased gap between frames carrying a hit, this frame's gap, and the afterglow it gives (TICK_TAU_S when off).
+    float spark_width = 1.0f;
+    bool colour_hits = false, clear_hits = false;
+    float hit_gap = 1.0f, hit_pace = 1.0f, hit_tau = prph::wled_effects::TICK_TAU_S;
+    bool have_hit_last = false;
+    float hit_last_t = 0.0f;
+    bool have_hit_hue = false;
+    float hit_hue[kMaxPixels] = {};
+    // sway clock (wled_effects sway_* and phrase*; Config::sway_clock, W3 fills the logic in move_shadows). sway_base_rel:
+    // Python sway_base - chase_travel at the anchor, in [-0.5, 0.5]; sway_adv: travel advanced since the anchor.
+    float sway_mix = 0.0f;
+    int sway_seen = -1;
+    bool sway_anchored = false;
+    int sway_count0 = 0;
+    float sway_base_rel = 0.0f;
+    Wave sway_adv;
+    float sway_gap = 1e9f;
+    float phrase = -1.0f, phrase_lo = 0.0f, phrase_hi = 0.0f;
     float glow_vel = 0.0f;
     float glow_lean = 0.0f;
     float glow_motion = 0.0f;
@@ -159,11 +179,9 @@ struct EffectState {
     float kernel_step = 0.0f;        // the pixel step the blur kernels were built for (it follows n and mirror; 0: not yet)
     int kernel_r[2] = {0, 0};
     float kernel[2][kMaxKernel] = {};
-#if PRPH_GLOW_COLOUR
-    int glow_kernel_n = 0;            // the pixel count the coloured glow's kernel was built for (0: not yet)
+    int glow_kernel_n = 0;            // the pixel count the picture-hue blur's kernel was built for (0: not yet): colour_hits' too
     int glow_kernel_r = 0;
     float glow_kernel[kMaxGlowKernel] = {};
-#endif
     float x[kMaxPixels] = {};
     int x_n = 0;                      // the pixel count and the mirror x was laid out for (0: not yet)
     bool x_mirror = false;            // x is V-shaped (mirror): a hit's Gaussian then spans the whole strip

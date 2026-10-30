@@ -37,7 +37,8 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     if (cfg.analysis_hz < 1 || cfg.analysis_hz > 50 || rate % cfg.analysis_hz != 0 || cfg.draw_fps < cfg.analysis_hz ||
         cfg.draw_fps % cfg.analysis_hz != 0 || cfg.n_virtual < 1 || cfg.n_virtual > kMaxVirtual || cfg.n_leds[0] < 0 ||
         cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.wide_window != kWideWindow || cfg.timbre_bands < 1 ||
-        cfg.timbre_bands > kTimbreMaxBands || (cfg.melody_glow_colour && !PRPH_GLOW_COLOUR)) {
+        cfg.timbre_bands > kTimbreMaxBands || (cfg.melody_glow_colour && !PRPH_GLOW_COLOUR) ||
+        !(cfg.spark_width >= 0.2f && cfg.spark_width <= 2.0f)) {
         buf_ = nullptr;
         return false;
     }
@@ -87,8 +88,11 @@ void Core::restart() {
     timbre_.init(rate, frame_s, 0, cfg_.timbre_bands, timbre_history_, sizeof timbre_history_ / sizeof(float));
     timbre_out_ = TimbreFrame{};
     kalman_.init();
-    tempo_.init(&kalman_);
+    tempo_.init(&kalman_, cfg_.beat_blend);
     bars_.reset();
+    blend_.init();
+    busy_.init(static_cast<int>(rate), kAnalyzerWindow);
+    sway_.init();
     ticks_.init(rate);
     harmony_.init();
     renew(entrance_);
@@ -123,6 +127,9 @@ void Core::restart() {
     b.effects.interlace = cfg_.inertia;
     b.effects.glow_colour = cfg_.melody_glow_colour;
     b.effects.white_soft = cfg_.white_soft;
+    b.effects.spark_width = cfg_.spark_width;
+    b.effects.colour_hits = cfg_.colour_hits;
+    b.effects.clear_hits = cfg_.clear_hits;
     b.dither.reset();
     b.dither.lock = cfg_.dither_lock;
     renew(b.limiter);
@@ -243,6 +250,7 @@ void Core::rebase_analysis_clock() {
     onsets_.rebase(kRebaseS);
     tempo_.rebase(kRebaseS);
     kalman_.rebase_time(kRebaseS);
+    blend_.rebase_time(kRebaseS);
 }
 
 void Core::rebase_show_clock() { ++show_epoch_; }
@@ -275,7 +283,14 @@ void Core::analyse(Features& out) {
     // TempoTracker.step's BarTracker, after the loop clock: reset while the tempo is unknown
     if (tempo_.bpm() <= 0.0f) bars_.reset();
     bars_.step(tempo_.phase(), onset, tempo_.lock());
+    // Listener.step: bars, then the blend, then the groove (the Kalman clock's, run inside tempo_.step)
     if (timed) lt = lap(kStTempo, lt);
+    int n_beats = 0;
+    float beats[kMaxBeats][3] = {};
+    if (cfg_.beat_blend) {
+        n_beats = blend_.step(tempo_.bpm(), kalman_.state(), tempo_.up(), tempo_.down(), onsets_.now(), beats);
+        if (timed) lt = lap(kStBlend, lt);
+    }
     ticks_.step(spectrum, dt_d);
     if (timed) lt = lap(kStTicks, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
@@ -283,6 +298,12 @@ void Core::analyse(Features& out) {
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
     if (timed) lt = lap(kStHarmony, lt);
+    // after the harmony, before the entrance and mood (Listener.step); nothing runs with sway_clock off
+    Changes changes;
+    if (cfg_.sway_clock) {
+        changes = sway_.step(&harmony, dt_d, busy_.step(spectrum, rms_db, dt_d));
+        if (timed) lt = lap(kStSway, lt);
+    }
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
     float strongest = 0.0f;                             // max((s for _, s in ticks), default=0.0)
     for (int i = 0; i < ticks_.n_ticks(); ++i)
@@ -352,6 +373,18 @@ void Core::analyse(Features& out) {
     f.sigma = tempo_.sigma();
     f.bar_pos = bars_.pos;
     f.bar_conf = bars_.conf;
+    if (cfg_.beat_blend) {
+        f.n_beats = n_beats;
+        for (int i = 0; i < n_beats; ++i)
+            for (int c = 0; c < 3; ++c) f.beats[i][c] = beats[i][c];
+    }
+    if (cfg_.sway_clock) {
+        f.change_count = changes.count;
+        f.change_period = changes.period;
+        f.change_age = changes.age;
+        f.change_weight = changes.weight;
+        f.change_coast = changes.state == 3;
+    }
     f.n_groove = kalman_.n_groove();
     for (int i = 0; i < f.n_groove; ++i)
         for (int c = 0; c < 3; ++c) f.groove[i][c] = kalman_.groove()[i][c];
@@ -403,7 +436,7 @@ const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
         "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "walk",
-        "melody",        "contrast",   "features",  "analyse total"};
+        "melody",        "contrast",   "features",  "beat blend", "sway clock", "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

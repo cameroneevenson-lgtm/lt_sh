@@ -1,13 +1,14 @@
 // prph_run -- the desktop runner for the parity harness: prph::Core end to end, called the way the firmware calls it.
-//   prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] [--inertia] [--swarm]
-//            [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] [--bands N]
+//   prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live|live2] [--inertia] [--swarm]
+//            [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--white-soft] [--colour-hits] [--clear-hits]
+//            [--spark-width W] [--beat-blend] [--sway-clock] [--colour-clock] [--bands N]
 //            [--n-virtual 144] [--n-leds 288] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]
 // INPUT is mono 22.05 kHz audio: 16-bit little-endian PCM (converted x / 32768.0f), or raw float32 with --f32.
 // Writes JSONL (stdout by default) in tools/esp_profile.py's format: one {"k":"a",...} line per analysis with every Features
 // field and the profile's extras (flux, rise, rms_db, density, chroma_now, chord, key, events, melody_pitch, melody_notes,
 // walk_note, walk_pitch, walk_steps; NaN where there is nothing to read), then draw_fps / analysis_hz {"k":"d",...} lines
 // (draw k at k / draw_fps s) with the finished frame's SHA-1 (G R B wire order) and every pixel's R G B bytes as hex ("rgb").
-// --variant sets the look first (live: inertia + dither + brightness 0.35, as esp_profile.VARIANTS); the flags change it.
+// --variant sets the look first (live: inertia + dither + brightness 0.35; live2: + lock, coloured glow, white_soft, colour_hits, clear_hits; as esp_profile.VARIANTS); the flags change it.
 // --mic-curve applies prph_mic_curve.h and MIC_GAIN, as esp_profile.py --mic-curve does. --bench prints the mean and worst
 // microseconds per analysis (feed + analyse) and per draw (push + render) to stderr, and the two state sizes.
 // --profile times feed and analyse stage by stage (Core::set_clock) and prints a mean/max table to stderr; the output is unchanged.
@@ -208,8 +209,8 @@ bool read_samples(const char* path, bool f32, std::vector<float>& out) {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live] "
-                 "[--inertia] [--swarm] [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--colour-clock] "
+                 "usage: prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default|live|live2] "
+                 "[--inertia] [--swarm] [--dither] [--dither-lock] [--brightness B] [--no-wide] [--mic-curve] [--glow] [--glow-colour] [--white-soft] [--colour-hits] [--clear-hits] [--spark-width W] [--beat-blend] [--sway-clock] [--colour-clock] "
                  "[--bands N] [--n-virtual N] [--n-leds N] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]\n");
     return 2;
 }
@@ -278,6 +279,16 @@ int main(int argc, char** argv) {
                 cfg.inertia = true;
                 cfg.dither = true;
                 cfg.brightness = 0.35f;
+            } else if (std::strcmp(v, "live2") == 0) {  // esp_profile.VARIANTS["live2"]: live + lock, coloured glow, hits
+                cfg.inertia = true;
+                cfg.dither = true;
+                cfg.dither_lock = true;
+                cfg.brightness = 0.35f;
+                cfg.melody_glow = true;
+                cfg.melody_glow_colour = true;
+                cfg.white_soft = true;
+                cfg.colour_hits = true;
+                cfg.clear_hits = true;
             } else if (std::strcmp(v, "default") != 0) {
                 return usage();
             }
@@ -301,6 +312,18 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(a, "--glow-colour") == 0) {
             cfg.melody_glow = true;
             cfg.melody_glow_colour = true;
+        } else if (std::strcmp(a, "--white-soft") == 0) {
+            cfg.white_soft = true;
+        } else if (std::strcmp(a, "--colour-hits") == 0) {
+            cfg.colour_hits = true;
+        } else if (std::strcmp(a, "--clear-hits") == 0) {
+            cfg.clear_hits = true;
+        } else if (std::strcmp(a, "--spark-width") == 0 && more) {
+            cfg.spark_width = static_cast<float>(std::atof(argv[++i]));
+        } else if (std::strcmp(a, "--beat-blend") == 0) {
+            cfg.beat_blend = true;
+        } else if (std::strcmp(a, "--sway-clock") == 0) {
+            cfg.sway_clock = true;
         } else if (std::strcmp(a, "--colour-clock") == 0) {
             cfg.colour_clock = true;
         } else if (std::strcmp(a, "--bands") == 0 && more) {
@@ -379,7 +402,10 @@ int main(int argc, char** argv) {
         }
     }
     if (out != stdout) std::fclose(out);
-    if (profile) print_profile(core);
+    if (profile) {
+        print_profile(core);
+        std::fprintf(stderr, "  sizeof(Core) %zu B, sizeof(Buffers) %zu B\n", sizeof(prph::Core), sizeof(prph::Buffers));
+    }
     if (bench) {
         std::fprintf(stderr,
                      "prph_run: %ld analyses %.1f us mean %.1f us worst; %ld draws %.1f us mean %.1f us worst; "

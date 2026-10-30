@@ -22,6 +22,11 @@ struct Config {
     bool melody_glow_colour = false;  // experimental, needs melody_glow: the glow takes the strip's hue around it, leaning with the bend
     bool white_soft = false;          // [wled] white_soft: the final composite's white soft-clipped above a knee
     bool colour_clock = false;
+    bool beat_blend = false;          // [wled] beat_blend: BeatBlend on the Kalman clock (Features.n_beats/beats)
+    bool sway_clock = false;          // [wled] sway_clock: ChangeClock + BusyMeter (Features.change_*), sway_clock() in the effects
+    float spark_width = 1.0f;         // [wled] spark_width, 0.2..2.0: ticks and sparks this x their sigma (Core::init refuses outside)
+    bool colour_hits = false;         // [wled] colour_hits: every flash takes the picture's own colour (hit_hue)
+    bool clear_hits = false;          // [wled] clear_hits: hits combine by max, fade faster as they come faster
     bool mic_curve = false;           // multiply the three magnitude spectra by prph_mic_curve.h (main, pitch, wide hits)
     int timbre_bands = 96;            // the timbre's medians on this many log bands (the profile's TIMBRE_BANDS; 1..128)
     // The look ([wled] in the PC's config.toml; tools/esp_profile.py's Profile has the same names). The defaults are

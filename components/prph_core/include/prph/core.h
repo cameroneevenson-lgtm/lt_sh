@@ -50,6 +50,7 @@
 
 #include "prph/analyzer.h"
 #include "prph/bar_tracker.h"
+#include "prph/beat_blend.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
 #include "prph/crash_contrast.h"
@@ -60,6 +61,7 @@
 #include "prph/mood.h"
 #include "prph/onset.h"
 #include "prph/pitch.h"
+#include "prph/sway.h"
 #include "prph/tempo.h"
 #include "prph/ticks.h"
 #include "prph/timbre.h"
@@ -97,6 +99,8 @@ enum Stage : int {
     kStMelody,
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
+    kStBlend,           // BeatBlend.step (only with cfg.beat_blend)
+    kStSway,            // BusyMeter.step + ChangeClock.step (only with cfg.sway_clock)
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
 };
@@ -190,6 +194,9 @@ private:
     KalmanClock kalman_;
     TempoTracker tempo_;
     BarTracker bars_;
+    BeatBlend blend_;            // Config::beat_blend: Features.n_beats/beats (needs tempo_ voted with blend)
+    BusyMeter busy_;             // Config::sway_clock: the mids' busyness for double time ...
+    ChangeClock sway_;           // ... and the chord-change grid: Features.change_*
     Ticks ticks_;
     HarmonyTracker harmony_;
     Entrance entrance_;

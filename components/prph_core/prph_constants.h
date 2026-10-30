@@ -498,7 +498,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 200 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 208 constants
 namespace prph::wled_effects {
 constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CALM_FLOOR = 0.1f;
@@ -506,7 +506,7 @@ constexpr float DRIFT_SAT = 0.8f;
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
 constexpr float SAT_WILD = 1.0f;
-constexpr float TOP_CALM = 0.35f;
+constexpr float TOP_CALM = 0.28f;
 constexpr float TOP_WILD = 1.0f;
 constexpr float BASS_SLOW_TAU_S = 0.8f;
 constexpr float CHASE_SPEED_CALM_HZ = 0.5f;
@@ -633,7 +633,7 @@ constexpr float TICK_FOCUS = 0.9f;
 inline constexpr float TICK_COLOUR[3] = {1.0f, 0.9f, 0.7f};
 constexpr float TICK_SURROUND_SIGMA = 0.027f;
 constexpr float TICK_CORE_SIGMA = 0.009f;
-constexpr float TICK_CONSERVE = 1.5f;
+constexpr float TICK_CONSERVE = 2.0f;
 constexpr float CRASH_GAIN = 1.2f;
 constexpr float CRASH_FROM = 0.45f;
 constexpr float CRASH_FULL = 0.85f;
@@ -679,6 +679,14 @@ constexpr float CONTRAST_LIFT = 0.9f;
 constexpr float DROP_FLASH = 0.6f;
 constexpr float WHITE_SOFT_KNEE = 0.5f;
 constexpr float WHITE_SOFT_CEIL = 0.8f;
+constexpr float HIT_SAT = 0.45f;
+constexpr float DENSE_TAU_SHARE = 0.8f;
+constexpr float DENSE_TAU_MIN = 0.05f;
+constexpr float DENSE_GAP_EASE = 0.25f;
+constexpr float DENSE_DUCK = 0.6f;
+constexpr float DUCK_FROM_S = 0.4f;
+constexpr float DUCK_FULL_S = 0.15f;
+constexpr float CLEAR_TICK_GAIN = 1.0f;
 constexpr float MAX_DT_S = 0.25f;
 constexpr int TUNED_FPS = 50;
 constexpr float TICK_RISE_S = 0.01f;
@@ -738,40 +746,59 @@ constexpr float DITHER_RESIDUAL = 1.0f;
 constexpr float DITHER_LOCK_FLOOR = 1.0f;
 }  // namespace prph::wled_output
 
-#ifdef PRPH_ALT_CLOCKS
 // ---- sway (prph_strk/sway.py): 29 constants
 namespace prph::sway {
 constexpr int CHANGE_PER_WAVE = 1;
 constexpr int CHANGE_KEEP = 16;
 constexpr int CHANGE_MIN_N = 6;
 constexpr float CHANGE_MIN_S = 0.8f;
+constexpr double CHANGE_MIN_S_F64 = 0.8;
 // sway.CHANGE_PERIOD_RANGE_S: tuple of 2 floats
 inline constexpr float CHANGE_PERIOD_RANGE_S[2] = {1.0f, 3.0f};
 constexpr float CHANGE_PERIOD_STEP_S = 0.02f;
+constexpr double CHANGE_PERIOD_STEP_S_F64 = 0.02;
 constexpr float CHANGE_LOCK_Z = 8.0f;
+constexpr double CHANGE_LOCK_Z_F64 = 8.0;
 constexpr float CHANGE_WINDOW = 0.25f;
+constexpr double CHANGE_WINDOW_F64 = 0.25;
 constexpr float CHANGE_PHASE_GAIN = 0.25f;
+constexpr double CHANGE_PHASE_GAIN_F64 = 0.25;
 constexpr float CHANGE_PERIOD_GAIN = 0.25f;
+constexpr double CHANGE_PERIOD_GAIN_F64 = 0.25;
 constexpr float CHANGE_PERIOD_WIDTH = 0.12f;
+constexpr double CHANGE_PERIOD_WIDTH_F64 = 0.12;
 constexpr float CHANGE_UNLOCK_RATE = 0.3f;
+constexpr double CHANGE_UNLOCK_RATE_F64 = 0.3;
 constexpr float CHANGE_RATE_GAIN = 0.2f;
+constexpr double CHANGE_RATE_GAIN_F64 = 0.2;
 constexpr float CHANGE_STALE = 3.0f;
+constexpr double CHANGE_STALE_F64 = 3.0;
 constexpr float CHANGE_STALE_MIN_S = 6.0f;
+constexpr double CHANGE_STALE_MIN_S_F64 = 6.0;
 constexpr float CHANGE_AGE_S = 30.0f;
+constexpr double CHANGE_AGE_S_F64 = 30.0;
 constexpr bool DOUBLE_TIME = true;
 constexpr float BUSY_LO_HZ = 500.0f;
 constexpr float BUSY_HI_HZ = 4000.0f;
 // sway.BUSY_GRID: tuple of 3 floats
 inline constexpr float BUSY_GRID[3] = {60.0f, 10000.0f, 96.0f};
 constexpr float BUSY_LAG_S = 0.2f;
+constexpr double BUSY_LAG_S_F64 = 0.2;
 constexpr float BUSY_TAU_S = 3.0f;
+constexpr double BUSY_TAU_S_F64 = 3.0;
 constexpr float BUSY_ON = 0.078f;
+constexpr double BUSY_ON_F64 = 0.078;
 constexpr float BUSY_OFF = 0.068f;
+constexpr double BUSY_OFF_F64 = 0.068;
 constexpr float BUSY_FLOOR_DB = -60.0f;
+constexpr double BUSY_FLOOR_DB_F64 = -60.0;
 constexpr float DOUBLE_DWELL_S = 6.0f;
+constexpr double DOUBLE_DWELL_S_F64 = 6.0;
 constexpr float COAST_HOLD_S = 20.0f;
+constexpr double COAST_HOLD_S_F64 = 20.0;
 constexpr float COAST_FADE_S = 10.0f;
+constexpr double COAST_FADE_S_F64 = 10.0;
 constexpr float RELOCK_S = 2.0f;
+constexpr double RELOCK_S_F64 = 2.0;
 // skipped OFF: an object (Changes()), not data
 }  // namespace prph::sway
-#endif  // PRPH_ALT_CLOCKS

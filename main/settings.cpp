@@ -49,6 +49,11 @@ Settings make_defaults() {
     s.silence_gate = true;
     s.dither = true;  // the PC's live look
     s.dither_lock = true;  // channel-locked dither ([wled] dither_lock)
+    s.beat_blend = false;
+    s.sway_clock = false;
+    s.spark_width = 1.0f;
+    s.colour_hits = true;  // the PC's live look
+    s.clear_hits = true;
     return s;
 }
 
@@ -118,6 +123,11 @@ void settings_load() {
         get_bool(h, "gate", s.silence_gate);
         get_bool(h, "dither", s.dither);
         get_bool(h, "dlock", s.dither_lock);
+        get_bool(h, "blend", s.beat_blend);
+        get_bool(h, "sway", s.sway_clock);
+        get_float(h, "swidth", 0.2f, 2.0f, s.spark_width);
+        get_bool(h, "chits", s.colour_hits);
+        get_bool(h, "clhits", s.clear_hits);
         nvs_close(h);
     }  // no namespace yet = all defaults
     if (s.analysis_hz != 25 && s.analysis_hz != 50) s.analysis_hz = 50;
@@ -152,7 +162,10 @@ bool settings_valid_draw_fps(int fps) { return fps >= 10 && fps <= 200 && fps % 
 
 bool settings_valid_brightness(float b) { return b >= 0.0f && b <= 1.0f; }
 
-bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither, int dither_lock) {
+bool settings_valid_spark_width(float w) { return w >= 0.2f && w <= 2.0f; }
+
+bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither, int dither_lock, int beat_blend,
+                        int sway_clock, float spark_width, int colour_hits, int clear_hits) {
     nvs_handle_t h;
     esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
     const bool opened = err == ESP_OK;
@@ -165,6 +178,15 @@ bool settings_save_show(int draw_fps, float brightness, int silence_gate, int di
     if (err == ESP_OK && silence_gate >= 0) err = nvs_set_u8(h, "gate", silence_gate ? 1 : 0);
     if (err == ESP_OK && dither >= 0) err = nvs_set_u8(h, "dither", dither ? 1 : 0);
     if (err == ESP_OK && dither_lock >= 0) err = nvs_set_u8(h, "dlock", dither_lock ? 1 : 0);
+    if (err == ESP_OK && beat_blend >= 0) err = nvs_set_u8(h, "blend", beat_blend ? 1 : 0);
+    if (err == ESP_OK && sway_clock >= 0) err = nvs_set_u8(h, "sway", sway_clock ? 1 : 0);
+    if (err == ESP_OK && spark_width >= 0.0f) {
+        uint32_t bits;
+        std::memcpy(&bits, &spark_width, sizeof bits);
+        err = nvs_set_u32(h, "swidth", bits);
+    }
+    if (err == ESP_OK && colour_hits >= 0) err = nvs_set_u8(h, "chits", colour_hits ? 1 : 0);
+    if (err == ESP_OK && clear_hits >= 0) err = nvs_set_u8(h, "clhits", clear_hits ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
     if (opened) nvs_close(h);
     if (err != ESP_OK) ESP_LOGE(TAG, "show settings not saved to NVS: %s", esp_err_to_name(err));
@@ -196,6 +218,11 @@ prph::Config core_config() {
     c.dither = s.dither;  // NVS dither, default on
     c.dither_lock = s.dither_lock;  // NVS dlock, default on: R, G, B step together
     c.white_soft = true;  // soft clip on white flashes ([wled] white_soft), fixed on
+    c.beat_blend = s.beat_blend;  // NVS blend, default off
+    c.sway_clock = s.sway_clock;  // NVS sway, default off
+    c.spark_width = s.spark_width;  // NVS swidth, default 1.0
+    c.colour_hits = s.colour_hits;  // NVS chits, default on
+    c.clear_hits = s.clear_hits;  // NVS clhits, default on
     c.brightness = s.brightness;
     c.wide_hits = true;
     c.wide_window = 512;
@@ -228,6 +255,11 @@ void settings_json(JsonW& j) {
     j.kv("dither", s.dither);
     j.kv("dither_lock", s.dither_lock);
     j.kv("white_soft", true);
+    j.kv("beat_blend", s.beat_blend);
+    j.kv("sway_clock", s.sway_clock);
+    j.kvf("spark_width", s.spark_width, 3);
+    j.kv("colour_hits", s.colour_hits);
+    j.kv("clear_hits", s.clear_hits);
     j.obj("pins");
     j.arr("led");
     j.kv(nullptr, kPins.led[0]);

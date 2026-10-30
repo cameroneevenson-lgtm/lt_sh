@@ -166,6 +166,12 @@ inline RiseDecay rise_decay_coeffs(float dt, float rise_s, float decay_s) {
     return r;
 }
 
+// The highest level a unit impulse into the inflow reaches: (rise / decay) ** (rise / (decay - rise)). inertia.peak_gain.
+inline float peak_gain(float rise_s, float decay_s) {
+    if (std::fabs(decay_s - rise_s) < 1e-12f) return 1.0f / 2.71828182845904523536f;
+    return std::pow(rise_s / decay_s, rise_s / (decay_s - rise_s));
+}
+
 inline void rise_decay(float& inflow, float& level, const RiseDecay& r) {
     if (!r.active) return;
     level = level * r.b + inflow * r.carry;

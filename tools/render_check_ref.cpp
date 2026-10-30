@@ -18,6 +18,8 @@ int main(int argc, char** argv) {
     s->inertia = true;
     s->interlace = true;
     s->white_soft = true;  // as the device runs it (core_config)
+    s->colour_hits = true;  // the device's default look (NVS chits / clhits default on)
+    s->clear_hits = true;
     static float rgb[kPixels * 3];
     prph::Features f;
     for (int k = 0; k < kFrames; ++k) {

@@ -3,6 +3,7 @@
 #include "prph/tempo.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -64,10 +65,11 @@ constexpr int64_t kPriorAfterT = ticks_of(PRIOR_AFTER_S);
 constexpr int64_t kSparseSpanT = ticks_of(PRIOR_SPARSE_SPAN_S);
 constexpr int64_t kLagMinT = ticks_of(LAG_MIN_S);
 constexpr int64_t kLagMaxT = ticks_of(LAG_MAX_S);
+constexpr int64_t kBlendVoteT = ticks_of(BLEND_VOTE_S);
 constexpr bool exact_ticks(float c) { return static_cast<float>(ticks_of(c)) == c * kTickScale; }
 static_assert(exact_ticks(WINDOW_S) && exact_ticks(RECOMPUTE_S) && exact_ticks(UNKNOWN_AFTER_S) && exact_ticks(JUMP_HOLD_S) &&
                   exact_ticks(JUMP_CLEAR_HOLD_S) && exact_ticks(PRIOR_AFTER_S) && exact_ticks(PRIOR_SPARSE_SPAN_S) &&
-                  exact_ticks(LAG_MIN_S) && exact_ticks(LAG_MAX_S),
+                  exact_ticks(LAG_MIN_S) && exact_ticks(LAG_MAX_S) && exact_ticks(BLEND_VOTE_S),
               "every span compared against a time difference must be a binary fraction (as the Python's float64 has it)");
 
 // Python: lo, hi = int(LAG_MIN_S / HIST_BIN_S), int(LAG_MAX_S / HIST_BIN_S); bins = int(LAG_MAX_S / HIST_BIN_S) + 2.
@@ -85,6 +87,16 @@ inline float fold(float bpm) {
     while (bpm > kFoldHi) bpm /= kOctaveUp;
     return bpm;
 }
+
+// TempoTracker._octave: +1 for twice the reading, -1 for half, 0 for the same or a tempo that does not line up with it.
+inline int vote_octave(float ratio) {
+    if (std::fabs(ratio / kOctaveUp - 1.0f) < JUMP_NEAR) return 1;
+    return std::fabs(ratio * kOctaveUp - 1.0f) < JUMP_NEAR ? -1 : 0;
+}
+
+// The Python's votes are a deque trimmed to BLEND_VOTE_S each frame, one push a recompute (RECOMPUTE_S): the ring holds
+// them all, with room for the push before the frame's trim.
+static_assert(static_cast<int>(BLEND_VOTE_S / RECOMPUTE_S) + 2 <= kTempoVoteCap, "kTempoVoteCap holds the votes of BLEND_VOTE_S");
 
 inline float grid_s(int g) { return static_cast<float>(g) / static_cast<float>(kHalfBinsPerS); }   // g / 200 s, rounded once
 
@@ -107,9 +119,10 @@ float median_small(float* v, int n) {
 
 }  // namespace
 
-void TempoTracker::init(TempoClock* clock) {
+void TempoTracker::init(TempoClock* clock, bool blend) {
     s_ = TempoState{};   // zeroes everything; the clock outputs take TempoClockOut's defaults
     s_.last_onset = kNegInf;
+    s_.blend = blend;
     clock_ = clock;
 }
 
@@ -122,6 +135,7 @@ void TempoTracker::rebase(float shift) {
     s.known_since -= shift;
     s.next_from -= shift;
     s.last_onset -= shift;  // -inf stays -inf
+    for (float& t : s.vote_t) t -= shift;
 }
 
 void TempoTracker::step(float onset_strength, float now, bool has_onset_time, float onset_time, float rise_db) {
@@ -158,6 +172,22 @@ void TempoTracker::step(float onset_strength, float now, bool has_onset_time, fl
     if (clock_ != nullptr) {
         const TempoClockIn in{s.bpm, now, onset_strength, has_onset_time, onset_time, s.last_onset};
         clock_->step(in, s.clock);
+    }
+    if (s.blend) {
+        // while votes and (votes[0].t < now - BLEND_VOTE_S or bpm <= 0): popleft
+        while (s.vote_n > 0 && (now_t - ticks_of(s.vote_t[s.vote_head]) > kBlendVoteT || s.bpm <= 0.0f)) {
+            s.vote_head = (s.vote_head + 1) % kTempoVoteCap;
+            --s.vote_n;
+        }
+        int ups = 0, downs = 0;
+        for (int i = 0; i < s.vote_n; ++i) {
+            const int v = s.vote_v[(s.vote_head + i) % kTempoVoteCap];
+            ups += v == 1;
+            downs += v == -1;
+        }
+        const float n = static_cast<float>(s.vote_n);
+        s.up = s.vote_n > 0 ? static_cast<float>(ups) / n : 0.0f;
+        s.down = s.vote_n > 0 ? static_cast<float>(downs) / n : 0.0f;
     }
 }
 
@@ -219,6 +249,16 @@ void TempoTracker::recompute() {
     const float mass = pick.mass;
     const float confidence = mass / total;
     float bpm = fold(kSecondsPerMinute / found);
+    if (s.blend && s.bpm > 0.0f) {   // self._votes.append((self._now, self._octave(bpm / self.bpm)))
+        if (s.vote_n == kTempoVoteCap) {   // cannot happen (see the static_assert); never write past the ring
+            s.vote_head = (s.vote_head + 1) % kTempoVoteCap;
+            --s.vote_n;
+        }
+        const int slot = (s.vote_head + s.vote_n) % kTempoVoteCap;
+        s.vote_t[slot] = s.now;
+        s.vote_v[slot] = static_cast<int8_t>(vote_octave(bpm / s.bpm));
+        ++s.vote_n;
+    }
     if (s.bpm <= 0.0f) s.known_since = s.now;
     if (s.bpm <= 0.0f || std::fabs(bpm / s.bpm - 1.0f) < JUMP_NEAR) {
         s.decision = s.bpm > 0.0f ? TempoDecision::kNear : TempoDecision::kTake;
@@ -246,6 +286,18 @@ void TempoTracker::recompute() {
         return;
     }
     if (ticks_of(s.now) - ticks_of(s.rival_since) >= hold) {
+        if (s.blend) {   // the votes were counted against the old reading (2: four times or a quarter)
+            const int shift = vote_octave(bpm / s.bpm);
+            if (shift == 0) {
+                s.vote_n = 0;
+            } else {
+                for (int i = 0; i < s.vote_n; ++i) {
+                    int8_t& v = s.vote_v[(s.vote_head + i) % kTempoVoteCap];
+                    const int d = v - shift;
+                    v = static_cast<int8_t>(v != 2 && std::abs(d) <= 1 ? d : 2);
+                }
+            }
+        }
         s.bpm = bpm;
         s.lag = found;
         s.confidence = confidence;
