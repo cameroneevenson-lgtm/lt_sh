@@ -2,7 +2,7 @@
 # (core 0) and the draw (core 1) no longer fight over the one flash cache for these objects' instructions.
 # prph_core, hottest first (per-stage /status timings), then the draw-side interpolator and core.o (feed, gate FFT, the
 # analyse sequence, render). Constants and rodata stay in flash. ticks, onset and crash_contrast
-# run from flash since prph_core dc99f7d (colour_hits/clear_hits grew effects by about 9 KB; these are the least hot, 8.9 KB). Check: build_hybrid/lt_sh.map, symbols under .iram0.text.
+# are the least hot (about 9 KB); they left IRAM at prph_core dc99f7d and came back once the rule fold freed room. Check: build_hybrid/lt_sh.map, symbols under .iram0.text.
 [mapping:prph_core_hot]
 archive: libprph_core.a
 entries:
@@ -14,6 +14,9 @@ entries:
     effects (noflash_text)
     output (noflash_text)
     interpolator (noflash_text)
+    ticks (noflash_text)
+    onset (noflash_text)
+    crash_contrast (noflash_text)
     core (noflash_text)
 
 # newlib libm's float entry points the per-band and per-bin loops call (powf, logf, sqrtf; expf for the springs and

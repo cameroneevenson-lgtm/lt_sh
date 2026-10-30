@@ -11,7 +11,7 @@ namespace wh = wide_hits;
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kNever = -1000000000;  // the Python's _last = -(10 ** 9)
 
-// tempo.x_of_hz: where a pitch sits along the strip, 0..1 (the ticks' piano layout, a third of the strip per TICK_BANDS).
+// tempo.x_of_hz: where a pitch sits along the strip, 0..1 (the ticks' layout, low to high, a third of the strip per TICK_BANDS).
 float x_of_hz(float hz) {
     for (int third = 0; third < 3; ++third) {
         const float lo = tempo::TICK_BANDS[third][0];

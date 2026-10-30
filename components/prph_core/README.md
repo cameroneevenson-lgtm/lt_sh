@@ -13,7 +13,7 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 ## Layout
 - `include/prph/`: `core.h` (the firmware's API: init, restart, feed/analyse/push per hop, render per draw; its
   header says how to call it), `buffers.h`, `config.h`, `features.h` (POD mirror of `wled_types.Features`), one header
-  per ported module (analyzer, onset, tempo, kalman, bar_tracker, beat_blend, sway, mood, ticks, timbre, harmony, crash_contrast, pitch,
+  per ported module (analyzer, onset, tempo, kalman, beat_blend, mood, ticks, timbre, harmony, crash_contrast, pitch,
   wide_hits, effects, inertia, interpolator, output), `fft.h` (own radix-2 real FFT, 512, 1024 and 2048).
 - `src/`: library sources plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);

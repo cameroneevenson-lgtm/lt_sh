@@ -20,10 +20,8 @@ struct Config {
     float gain = 1.0f;                // linear, on the float samples (device: MIC_GAIN from prph_mic_curve.h)
     bool melody_glow = false;
     bool melody_glow_colour = false;  // experimental, needs melody_glow: the glow takes the strip's hue around it, leaning with the bend
-    bool white_soft = false;          // [wled] white_soft: the final composite's white soft-clipped above a knee
     bool colour_clock = false;
     bool beat_blend = false;          // [wled] beat_blend: BeatBlend on the Kalman clock (Features.n_beats/beats)
-    bool sway_clock = false;          // [wled] sway_clock: ChangeClock + BusyMeter (Features.change_*), sway_clock() in the effects
     float spark_width = 1.0f;         // [wled] spark_width, 0.2..2.0: ticks and sparks this x their sigma (Core::init refuses outside)
     bool colour_hits = false;         // [wled] colour_hits: every flash takes the picture's own colour (hit_hue)
     bool clear_hits = false;          // [wled] clear_hits: hits combine by max, fade faster as they come faster
@@ -33,7 +31,6 @@ struct Config {
     // config.Wled()'s, the "default" parity variant; the "live" variant is inertia + dither + brightness 0.35.
     int draw_fps = 50;        // a multiple of analysis_hz; the analysis never runs faster than 50 Hz
     bool inertia = false;     // the drawing's springs, and (with it) the interlaced wide hit: EffectState inertia + interlace
-    bool swarm = false;       // sparks on locked beats
     bool dither = false;      // temporal dither of the 8-bit output
     bool dither_lock = false; // ... a pixel's three channels stepping together (output::Dither::lock)
     float brightness = 1.0f;  // 0..1, applied before the dither and the limiter

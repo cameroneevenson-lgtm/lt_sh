@@ -40,7 +40,7 @@
 // the mood falls). The decision applies from the next hop on (one hop of latency). It starts closed. Costs one more
 // 1024-point FFT per analysis. Checked on the unit through /status (Core::gate_open, Core::gate_db).
 // An opening is not a fresh show: the PC's show keeps its analysers through a silent loopback while it is lit (fresh ears
-// only when it is turned on), and so does this. The entrance (and the drop flash and snaps it brings) then fires after a
+// only when it is turned on), and so does this. The entrance (and the drop swell it brings) then fires after a
 // pause as the Python's does on the same zeros, one hop later: after about 5 s of pause in steady music, never after a
 // 1-3 s one (prph_tests "core silence gate and the entrance"). A fresh show could not fire one for ENTRANCE_QUIET_S.
 #pragma once
@@ -49,7 +49,6 @@
 #include <cstdint>
 
 #include "prph/analyzer.h"
-#include "prph/bar_tracker.h"
 #include "prph/beat_blend.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
@@ -61,7 +60,6 @@
 #include "prph/mood.h"
 #include "prph/onset.h"
 #include "prph/pitch.h"
-#include "prph/sway.h"
 #include "prph/tempo.h"
 #include "prph/ticks.h"
 #include "prph/timbre.h"
@@ -89,7 +87,7 @@ enum Stage : int {
     kStAnalyzer,        // analyse: Analyzer.step
     kStOnsets,
     kStTimbre,
-    kStTempo,           // TempoTracker.step and BarTracker.step
+    kStTempo,           // TempoTracker.step
     kStTicks,
     kStHarmony,
     kStEntranceMood,    // Entrance.step, the strongest tick and Mood.step
@@ -100,7 +98,6 @@ enum Stage : int {
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
     kStBlend,           // BeatBlend.step (only with cfg.beat_blend)
-    kStSway,            // BusyMeter.step + ChangeClock.step (only with cfg.sway_clock)
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
 };
@@ -193,10 +190,7 @@ private:
     float timbre_history_[kTimbreHistFrames * kTimbreMaxBands];
     KalmanClock kalman_;
     TempoTracker tempo_;
-    BarTracker bars_;
     BeatBlend blend_;            // Config::beat_blend: Features.n_beats/beats (needs tempo_ voted with blend)
-    BusyMeter busy_;             // Config::sway_clock: the mids' busyness for double time ...
-    ChangeClock sway_;           // ... and the chord-change grid: Features.change_*
     Ticks ticks_;
     HarmonyTracker harmony_;
     Entrance entrance_;

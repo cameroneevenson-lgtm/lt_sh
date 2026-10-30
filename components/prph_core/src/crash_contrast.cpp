@@ -119,7 +119,7 @@ float Crash::step(const float* spectrum, float dt) {
         s.strike[2] = excess;
         s.strike[3] = db;
     } else if (s.strike_on) {
-        // still ringing, and still a cymbal: a piano's hammer is noise for a frame, then its partials ring on
+        // still ringing, and still a cymbal: a struck tone's attack is noise for a frame, then its partials ring on
         if (is_cymbal && db >= std::max(s.strike[0] + CRASH_STRIKE_RING_DB, s.strike[3] - CRASH_STRIKE_FALL_DB)) {
             s.strike[1] += dt;
             s.strike[2] = std::max(s.strike[2], excess);

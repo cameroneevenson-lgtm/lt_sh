@@ -12,7 +12,7 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `618f68a`, 2026-10-30, built
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `87af27e`, 2026-10-30, built
 with `PRPH_GLOW_COLOUR=0`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
@@ -148,13 +148,13 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   capture runs; `/status` streams through a static 1 KB buffer (the document is about 9 KB once the event rings are
   full). Task stacks are sized to their measured peaks plus at least 1 KB (the heap tables below); `/status` `tasks`
   gives every task's `stack_free`.
-- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1&dither_lock=0|1&beat_blend=0|1&sway_clock=0|1&spark_width=0.2..2.0&colour_hits=0|1&clear_hits=0|1`** (any subset; local subnet only;
-  all values checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` / `dlock` / `blend` / `sway` / `swidth` (float bits, like `bright`) / `chits` / `clhits` and restarts the unit: the core is
+- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1&dither_lock=0|1&beat_blend=0|1&spark_width=0.2..2.0&colour_hits=0|1&clear_hits=0|1`** (any subset; local subnet only;
+  all values checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` / `dlock` / `blend` / `swidth` (float bits, like `bright`) / `chits` / `clhits` and restarts the unit: the core is
   configured once, at boot. `draw_fps` must be a multiple of the analysis rate (50). Dither off:
   `curl -X POST "http://172.16.1.222/settings?dither=0"` (`=1` restores it); `curl -X POST "http://172.16.1.222/settings?dither_lock=0"` makes the dither per channel again
   (`=1`: R, G, B step together). `/status` `settings.dither`, `settings.dither_lock` and `hybrid.show.*` report them;
-  `white_soft` is fixed on (`hybrid.show.white_soft`).
-  Since prph_core dc99f7d: `beat_blend` off, `sway_clock` off, `spark_width` 1.0, `colour_hits` on, `clear_hits` on (Cameron's PC look; each in `/status` `settings.*` and `hybrid.show.*`). `ticks`, `onset` and `crash_contrast` moved from IRAM to flash for room (effects grew ~9 KB; IRAM 10.8 KB free).
+  `white_soft`, `swarm` and `sway_clock` are gone from prph_core (the rule fold); a stored NVS `sway` key is ignored.
+  Since prph_core dc99f7d: `beat_blend` off, `spark_width` 1.0, `colour_hits` on, `clear_hits` on (Cameron's PC look; each in `/status` `settings.*` and `hybrid.show.*`). `ticks`, `onset` and `crash_contrast` are back in IRAM after the fold (13.6 KB IRAM free).
   `render_check` renders with `colour_hits` and `clear_hits` on, as the device's default.
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
 - **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash, loud); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority, run time since boot (`now_us` is the counter), so two polls give each core's idle share, and `stack_free` (bytes never used since boot).
@@ -341,7 +341,7 @@ Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaul
 overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (288), `max_ma`
 (2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (50, or 25), `mic_right`
 (PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35),
-`gate` (on), `dither` (on), `dlock` (on, channel-locked dither), `blend` (off), `sway` (off), `swidth` (1.0, float bits), `chits` (on) and `clhits` (on), the last ten written by `POST /settings`.
+`gate` (on), `dither` (on), `dlock` (on, channel-locked dither), `blend` (off), `swidth` (1.0, float bits), `chits` (on) and `clhits` (on), the last nine written by `POST /settings`.
 
 ## Float flags
 

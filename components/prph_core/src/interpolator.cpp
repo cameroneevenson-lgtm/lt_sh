@@ -57,9 +57,6 @@ bool Interpolator::at(float t, Features& out) {
         r.perc_share = lerp(prev_.perc_share, cur_.perc_share, u);
         r.centroid = lerp(prev_.centroid, cur_.centroid, u);
         r.tonal = lerp(prev_.tonal, cur_.tonal, u);
-        r.theory = lerp(prev_.theory, cur_.theory, u);
-        r.warmth = lerp(prev_.warmth, cur_.warmth, u);
-        r.tension = lerp(prev_.tension, cur_.tension, u);
         r.crash = lerp(prev_.crash, cur_.crash, u);
         r.entrance = lerp(prev_.entrance, cur_.entrance, u);
         r.walk = lerp(prev_.walk, cur_.walk, u);

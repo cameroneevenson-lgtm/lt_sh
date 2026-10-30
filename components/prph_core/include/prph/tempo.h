@@ -7,7 +7,7 @@
 // arguments the Python passes `self._clock.step(...)`; task 17 supplies KalmanClock (+ GrooveMeter, which needs the same
 // inputs and runs right after the clock in the Python) behind that interface. Without a clock the outputs keep the
 // Python TempoTracker's defaults (phase 0, lock 1, nudge/sigma/trim 0). Not ported: the legacy
-// BeatClock and the PLL clock, BarTracker (bar_pos/bar_conf stay 0: read only under SHADOW_INFO). BeatBlend and its
+// BeatClock and the PLL clock, BarTracker (no Features field reads it). BeatBlend and its
 // votes are ported behind Config::beat_blend (off), and the optional second sources (PulseMeter, ChordFlux: TEMPO_PULSE/TEMPO_CHORDS are off and the profile never turns them on).
 //
 // Time: the tracker has no clock of its own. `now` and the onset times are OnsetDetector's (its Kahan-summed now(), and
@@ -91,7 +91,7 @@ struct TempoState {
     float last_onset;
 
     TempoClockOut clock;              // phase, lock, nudge, sigma, trim as the clock left them
-    float bar_pos, bar_conf;          // BarTracker is not ported: 0
+    float bar_pos, bar_conf;          // BarTracker is not ported: always 0
 
     // BeatBlend's votes (TempoTracker._votes): (time, +1 up / -1 down) of each recompute's octave reading, a ring of
     // the last BLEND_VOTE_S. Filled only with `blend`; W4 owns the logic (TODO(W4) in tempo.cpp).

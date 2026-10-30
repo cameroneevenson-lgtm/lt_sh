@@ -89,10 +89,7 @@ void Core::restart() {
     timbre_out_ = TimbreFrame{};
     kalman_.init();
     tempo_.init(&kalman_, cfg_.beat_blend);
-    bars_.reset();
     blend_.init();
-    busy_.init(static_cast<int>(rate), kAnalyzerWindow);
-    sway_.init();
     ticks_.init(rate);
     harmony_.init();
     renew(entrance_);
@@ -126,7 +123,6 @@ void Core::restart() {
     b.effects.inertia = cfg_.inertia;
     b.effects.interlace = cfg_.inertia;
     b.effects.glow_colour = cfg_.melody_glow_colour;
-    b.effects.white_soft = cfg_.white_soft;
     b.effects.spark_width = cfg_.spark_width;
     b.effects.colour_hits = cfg_.colour_hits;
     b.effects.clear_hits = cfg_.clear_hits;
@@ -280,10 +276,8 @@ void Core::analyse(Features& out) {
     if (timed) lt = lap(kStTimbre, lt);
     const bool heard = onset > 0.0f;
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
-    // TempoTracker.step's BarTracker, after the loop clock: reset while the tempo is unknown
-    if (tempo_.bpm() <= 0.0f) bars_.reset();
-    bars_.step(tempo_.phase(), onset, tempo_.lock());
-    // Listener.step: bars, then the blend, then the groove (the Kalman clock's, run inside tempo_.step)
+    // Listener.step: the blend, then the groove (the Kalman clock's, run inside tempo_.step). The Python's TempoTracker also
+    // steps a BarTracker, which no Features field reads any more: not ported.
     if (timed) lt = lap(kStTempo, lt);
     int n_beats = 0;
     float beats[kMaxBeats][3] = {};
@@ -298,12 +292,6 @@ void Core::analyse(Features& out) {
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
     if (timed) lt = lap(kStHarmony, lt);
-    // after the harmony, before the entrance and mood (Listener.step); nothing runs with sway_clock off
-    Changes changes;
-    if (cfg_.sway_clock) {
-        changes = sway_.step(&harmony, dt_d, busy_.step(spectrum, rms_db, dt_d));
-        if (timed) lt = lap(kStSway, lt);
-    }
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
     float strongest = 0.0f;                             // max((s for _, s in ticks), default=0.0)
     for (int i = 0; i < ticks_.n_ticks(); ++i)
@@ -363,27 +351,11 @@ void Core::analyse(Features& out) {
     f.key_turn = turns.key_turn;
     f.key_conf = turns.key_conf;
     f.chord_turn = turns.chord_turn;
-    if (harmony.weight > 0.0f) {
-        f.theory = harmony.weight;
-        f.warmth = harmony.warmth;
-        f.tension = harmony.tension;
-    }
     f.lock = tempo_.lock();
-    f.nudge = tempo_.nudge();
-    f.sigma = tempo_.sigma();
-    f.bar_pos = bars_.pos;
-    f.bar_conf = bars_.conf;
     if (cfg_.beat_blend) {
         f.n_beats = n_beats;
         for (int i = 0; i < n_beats; ++i)
             for (int c = 0; c < 3; ++c) f.beats[i][c] = beats[i][c];
-    }
-    if (cfg_.sway_clock) {
-        f.change_count = changes.count;
-        f.change_period = changes.period;
-        f.change_age = changes.age;
-        f.change_weight = changes.weight;
-        f.change_coast = changes.state == 3;
     }
     f.n_groove = kalman_.n_groove();
     for (int i = 0; i < f.n_groove; ++i)
@@ -398,7 +370,7 @@ void Core::analyse(Features& out) {
     f.melody_glow = cfg_.melody_glow;
     f.rainbow = true;
     f.colour_clock = cfg_.colour_clock;
-    if (wide_found_) {  // the hit, then the swarm (WledShow._drawn)
+    if (wide_found_) {  // the hit (WledShow._drawn)
         f.wide = wide_hit_.strength;
         f.n_wide_at = 1 + wide_hit_.n_partials;
         f.wide_at[0][0] = wide_hit_.x_centre;
@@ -409,7 +381,6 @@ void Core::analyse(Features& out) {
         }
         wide_found_ = false;
     }
-    f.swarm = cfg_.swarm;
     out = f;
 
     Probe& p = probe_;
@@ -436,7 +407,7 @@ const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
         "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "walk",
-        "melody",        "contrast",   "features",  "beat blend", "sway clock", "analyse total"};
+        "melody",        "contrast",   "features",  "beat blend", "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

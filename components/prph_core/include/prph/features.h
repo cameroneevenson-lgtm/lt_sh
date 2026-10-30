@@ -43,19 +43,9 @@ struct Features {
     bool colour_clock = false;
     float tonal = 0.0f;
     float centroid = 0.5f;
-    float theory = 0.0f;
-    float warmth = 0.0f;
-    float tension = 0.0f;
     float lock = 1.0f;
-    float nudge = 0.0f;
-    float sigma = 0.0f;
-    float bar_pos = 0.0f;
-    float bar_conf = 0.0f;
     int n_beats = 0;
     float beats[kMaxBeats][3] = {};  // (bpm, phase, weight)
-    int change_count = -1;
-    float change_period = 0.0f;
-    float change_age = 0.0f;
     int n_groove = 0;
     float groove[kMaxGroove][3] = {};  // (bpm, beats since its place came round, weight)
     float walk = 0.0f;
@@ -67,16 +57,13 @@ struct Features {
     bool melody_pin = false;
     bool melody_glow = false;
     bool rainbow = false;
-    bool change_coast = false;
-    float change_weight = 1.0f;
     float wide = 0.0f;  // wide_hits: this frame's wideband hit strength (0 = none) ...
     int n_wide_at = 0;
     float wide_at[kMaxWideAt][2] = {};  // ... and where it sparks as (x, strength): the centre first, then its partials
-    bool swarm = false;                 // [wled] swarm: tiny sparks on each beat while the clock is sure
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python).
-// wled_types.py has 52 as of 2026-10-28 (checked with dataclasses.fields): the last three are wide, wide_at, swarm.
-constexpr int kFeatureFieldCount = 52;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 40 as
+// of 2026-10-30 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 39;
 
 }  // namespace prph

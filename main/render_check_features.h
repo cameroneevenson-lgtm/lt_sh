@@ -51,11 +51,6 @@ inline void loud_features(int k, prph::Features& f) {
     f.key_conf = 0.6f;
     f.tonal = 0.5f;
     f.centroid = 0.55f;
-    f.theory = 0.5f;
-    f.warmth = 0.5f;
-    f.tension = 0.3f;
-    f.bar_pos = f.phase;
-    f.bar_conf = 0.7f;
     f.walk = 0.2f;
     f.walk_weight = 0.5f;
     f.melody = 0.3f;

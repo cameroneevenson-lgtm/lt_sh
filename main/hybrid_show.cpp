@@ -710,13 +710,10 @@ void status_json(JsonW& j) {
         j.kv("inertia", c.inertia);
         j.kv("dither", c.dither);
         j.kv("dither_lock", c.dither_lock);
-        j.kv("white_soft", c.white_soft);
         j.kv("beat_blend", c.beat_blend);
-        j.kv("sway_clock", c.sway_clock);
         j.kvf("spark_width", c.spark_width, 3);
         j.kv("colour_hits", c.colour_hits);
         j.kv("clear_hits", c.clear_hits);
-        j.kv("swarm", c.swarm);
         j.kv("wide_hits", c.wide_hits);
         j.kv("silence_gate", c.silence_gate);
     }

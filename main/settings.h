@@ -41,7 +41,6 @@ struct Settings {
     bool dither;           // prph_core's temporal dither (NVS dither; default on: the PC's live look)
     bool dither_lock;      // channel-locked dither (NVS dlock; default on); only matters while dither is on
     bool beat_blend;       // BeatBlend on the Kalman clock (NVS blend; default off)
-    bool sway_clock;       // chord-change sway clock (NVS sway; default off)
     float spark_width;     // ticks and sparks this x their sigma, 0.2..2.0 (NVS swidth float bits; default 1.0)
     bool colour_hits;      // every flash takes the picture's colour (NVS chits; default on: the PC's live look)
     bool clear_hits;       // hits combine by max and fade faster as they come faster (NVS clhits; default on)
@@ -58,11 +57,11 @@ int settings_from_nvs();
 // Persists the standing idle_show choice (NVS u8 "idle_show") and updates settings(). Called from the button task.
 bool settings_save_idle_show(bool on);
 // Persists draw_fps (NVS i32 "draw_fps"), brightness (u32 bits "bright"), the silence gate (u8 "gate") and dither
-// (u8 "dither"), dither_lock (u8 "dlock"), beat_blend (u8 "blend"), sway_clock (u8 "sway"), spark_width (u32 bits "swidth"),
+// (u8 "dither"), dither_lock (u8 "dlock"), beat_blend (u8 "blend"), spark_width (u32 bits "swidth"),
 // colour_hits (u8 "chits") and clear_hits (u8 "clhits"), each only when given (< 0 = leave it); the values must already be checked with settings_valid_*().
 // Read at the next boot only: the core is configured once (POST /settings restarts the unit).
 bool settings_save_show(int draw_fps, float brightness, int silence_gate, int dither, int dither_lock, int beat_blend,
-                        int sway_clock, float spark_width, int colour_hits, int clear_hits);
+                        float spark_width, int colour_hits, int clear_hits);
 bool settings_valid_draw_fps(int fps);
 bool settings_valid_brightness(float b);
 bool settings_valid_spark_width(float w);
