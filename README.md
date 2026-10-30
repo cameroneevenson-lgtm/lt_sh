@@ -12,7 +12,7 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `6b2adac`, branch `heap`, built
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `618f68a`, 2026-10-30, built
 with `PRPH_GLOW_COLOUR=0`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
@@ -166,7 +166,18 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-29, look): `dist/lt_sh_038d1343e0_hybrid.bin`** (644,752 B, prph_core `d9eb955`: `white_soft` fixed on,
+**Last good (2026-10-30, clocks and hits): `dist/lt_sh_bb26e89a3a_hybrid.bin`** (667,936 B, prph_core `618f68a`: the sway
+clock, the beat blend, `spark_width`, `colour_hits`, `clear_hits` as NVS settings; TICK_CONSERVE 2.0, TOP_CALM 0.28, the
+softer standing-out lift), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.85e-5; the 28-tick loud draw now
+10.3 ms, with colour_hits + clear_hits), `fft_check` ok. Lit runs at 150 fps, room sound, gate open: **with `colour_hits`
+on the show cannot keep up** (draw 10.8 ms avg / 13.0 max, 84 drawn/s, every frame late, 5 minutes); with `colour_hits=0`
+draw 4.4 / 7.7 ms, 151 drawn/s, late 170 of 20,639 (0.8 %), 0 skipped (2 minutes); analysis 12.7-12.9 / 17.8 ms either way;
+heap 20.2 K free / 15.3 K minimum. colour_hits' three blurs per draw are the ~6 ms: the unit is left with NVS
+`colour_hits` 0 (the firmware default is still on) until that is made cheaper. `clear_hits` 1, `spark_width` 1.0,
+`beat_blend` 0, `sway_clock` 0, `idle_show` 0, `draw_fps` 150, in PC mode. ticks/onset/crash_contrast left IRAM in
+`d334dff` (IRAM 10,749 B free). The image it replaced: `dist/lt_sh_038d1343e0_hybrid.bin`.
+
+Before that, last good (2026-10-29, look): `dist/lt_sh_038d1343e0_hybrid.bin` (644,752 B, prph_core `d9eb955`: `white_soft` fixed on,
 `dither_lock` an NVS setting, default on), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.84e-5, rendered with
 `white_soft` on, the loud 28-tick draw 3.3 ms), `fft_check` ok, `led_errors` 0, `bad` 0, `rx_errors` 0. `POST
 /settings?dither_lock=0` then `=1` round-tripped (`settings.dither_lock` and `hybrid.show.dither_lock` false, then true;
