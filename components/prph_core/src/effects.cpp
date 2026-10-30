@@ -1388,7 +1388,7 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
         // Layer B: spectrum chase, bass on the left third and treble on the right
         const float pulse_x = pulse.at(xi);
         const float beats = 1.0f - depth + depth * pulse_x;  // wild and drum-heavy: dip between hits, flare on them
-        const float level = npmax(ctx.lv.at(xi) * beats, lift_x);  // a band standing out plays at full
+        const float level = npmax(ctx.lv.at(xi) * beats, W::LIFT_LEVEL * lift_x);  // a band standing out plays up
         const float chase = shadows(xi, ctx, gaps);
         float br, bg, bb;
         hsv_to_rgb(turn + span * xi + W::SOLO_HUE_SHIFT * lift_x, W::CHASE_SAT, level * chase, br, bg, bb);

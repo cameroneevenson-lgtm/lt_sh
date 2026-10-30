@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: dc99f7de00e54357e6bfbcbdb11ef5a57a1c1fcc
-date:   2026-10-30T13:38:33-04:00
+commit: 618f68af2207ca3fc02c61821b7349def86b014a
+date:   2026-10-30T14:01:11-04:00
 source: C:\Tools\prph_strk
 
 sha256  file
@@ -29,13 +29,13 @@ a6393da94cdd2899228e355a87e29b867025232bc24d5dbf6820a916e0f68dd2  include/prph/i
 2025ee1b78af0c1aefb272f8733c287f8f1917fb863666a9ee60744e41f99091  include/prph/ticks.h
 5d14c32662e1821c6fd2f308afa21f33ec78ea04424222e428a75ea23f23bf43  include/prph/timbre.h
 0109ba5d971eec2856effa83c2ff1e9499e3e8f2368e4eda68dfc329f20109a7  include/prph/wide_hits.h
-627d3084aac639f3a61d4746a136565d9f06cbd8981060a976c421c20189ecb6  prph_constants.h
+4659132baedab538941f74bfa95a4fb40e75744ef13d8582260e29c3d912da47  prph_constants.h
 8647d22824fb0a40df75579dfa77fe2fbefc2a115ef5973a659455d32d1d0c78  prph_mic_curve.h
 d8ab4f60435c743077767bf82c265ee5e92d3a832ea40dd65cb0c6dfa691a042  src/analyzer.cpp
 a7f592837a3f67bdea96efacdfd4514345192022b272fd727cce8c655f7a45ae  src/beat_blend.cpp
 07b9f87d07cf1c7d611ca28df616206a5036073541c7e6511c77cab05aaa9c85  src/core.cpp
 a37f86a741944f4efd8e2a99f4ede9777f8c375950a6097a64727753c0f67996  src/crash_contrast.cpp
-75245c2214533c2d76576f9504134b02b35ef7cbeeb540291024ecb1130ca78c  src/effects.cpp
+15edbd695f27433f7c2c9b04bd81591b0eeae29d94681495c6d46b086110dfd5  src/effects.cpp
 c01da637f5022154fba5ff27157db3ea4d427c86ec1f3b80af5b7878d693483d  src/fft.cpp
 27a02765d3c6a58eedc02bea959eb058f290ce4373113a001bfe6ee30ddcd0d5  src/harmony.cpp
 35625777dfb19273a9711e9d308602ea78c6b8a4b25932eaa87c4638a72d38ab  src/interpolator.cpp

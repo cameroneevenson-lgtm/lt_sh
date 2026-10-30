@@ -498,7 +498,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 208 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 209 constants
 namespace prph::wled_effects {
 constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CALM_FLOOR = 0.1f;
@@ -675,7 +675,8 @@ constexpr float SWARM_AMOUNT = 0.18f;
 constexpr float SWARM_SCATTER = 0.08f;
 constexpr float SURGE_TAU_S = 2.5f;
 constexpr float SURGE_LIFT = 0.9f;
-constexpr float CONTRAST_LIFT = 0.9f;
+constexpr float CONTRAST_LIFT = 0.6f;
+constexpr float LIFT_LEVEL = 0.75f;
 constexpr float DROP_FLASH = 0.6f;
 constexpr float WHITE_SOFT_KNEE = 0.5f;
 constexpr float WHITE_SOFT_CEIL = 0.8f;
