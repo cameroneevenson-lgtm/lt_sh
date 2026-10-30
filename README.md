@@ -166,7 +166,15 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-30, clocks and hits): `dist/lt_sh_bb26e89a3a_hybrid.bin`** (667,936 B, prph_core `618f68a`: the sway
+**Last good (2026-10-30, the rule fold): `dist/lt_sh_07f3cb6b0e_hybrid.bin`** (645,136 B, prph_core `87af27e`: one
+energy, no Layer A/solo/ducks/tint/swarm/sway clock/white_soft; colour_hits from the picture's own hue), flashed over `/ota`,
+valid, `render_check` ok (max |diff| 5.62e-5; the 28-tick loud draw 3.1 ms, was 10.3), `fft_check` ok, heap 28.8 K
+minimum at boot; ticks/onset/crash_contrast back in IRAM (13,593 B free). Lit run at 150 fps, room sound, **colour_hits on**,
+3 minutes: 149-151 drawn/s, draw 2.7-3.1 ms avg / 6.1 max, late 258 of 27,580 (0.9 %), 0 skipped, analysis 8.2-9.2 /
+16.0 ms, heap 24.1 K free / 17.8 K minimum. Left with NVS `colour_hits` 1, `clear_hits` 1, `spark_width` 1.0,
+`beat_blend` 0, `idle_show` 0 (dark), `draw_fps` 150. The image it replaced: `dist/lt_sh_bb26e89a3a_hybrid.bin`.
+
+Before that, last good (2026-10-30, clocks and hits): `dist/lt_sh_bb26e89a3a_hybrid.bin` (667,936 B, prph_core `618f68a`: the sway
 clock, the beat blend, `spark_width`, `colour_hits`, `clear_hits` as NVS settings; TICK_CONSERVE 2.0, TOP_CALM 0.28, the
 softer standing-out lift), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.85e-5; the 28-tick loud draw now
 10.3 ms, with colour_hits + clear_hits), `fft_check` ok. Lit runs at 150 fps, room sound, gate open: **with `colour_hits`
