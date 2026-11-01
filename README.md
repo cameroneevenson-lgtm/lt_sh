@@ -12,8 +12,8 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `87af27e`, 2026-10-30, built
-with `PRPH_GLOW_COLOUR=0`). The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `e7cb0a3`, 2026-11-01).
+The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
 ## Layout
@@ -166,7 +166,9 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
-**Last good (2026-10-30, the rule fold): `dist/lt_sh_07f3cb6b0e_hybrid.bin`** (645,136 B, prph_core `87af27e`: one
+**Last good (2026-11-01, lines as lights): `dist/lt_sh_d3e3800bde_hybrid.bin`** (638,096 B, prph_core `e7cb0a3`: no bass walk/melody sway, Features walk/walk_weight/melody/melody_pin and onset/loud/kick gone, `kStageCount` one smaller; IRAM 19,013 B free), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.61e-5; the 28-tick loud draw 3.4 ms), `fft_check` ok, heap 30.0 K free / 28.8 K minimum at boot. Lit run at 150 fps, room sound, 5 minutes, one `/status` a minute: 150-151 drawn/s, draw 2.7 ms avg / 6.7 max, late 104 of 47,403, 9 skipped (all in minutes 2-5), analysis 9.7-9.9 / 23.7 then 57.4 ms max (one spike, was 8.2-9.2 / 16.0), heap 24.7 K free / 18.8 K minimum, no reset. `hybrid.show.events` lost `loud` (Features.loud is gone and nothing else carries it). Left dark, `idle_show` 0; NVS unchanged. The image it replaced: `dist/lt_sh_07f3cb6b0e_hybrid.bin`.
+
+Before that, last good (2026-10-30, the rule fold): `dist/lt_sh_07f3cb6b0e_hybrid.bin` (645,136 B, prph_core `87af27e`: one
 energy, no Layer A/solo/ducks/tint/swarm/sway clock/white_soft; colour_hits from the picture's own hue), flashed over `/ota`,
 valid, `render_check` ok (max |diff| 5.62e-5; the 28-tick loud draw 3.1 ms, was 10.3), `fft_check` ok, heap 28.8 K
 minimum at boot; ticks/onset/crash_contrast back in IRAM (13,593 B free). Lit run at 150 fps, room sound, **colour_hits on**,
