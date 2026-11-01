@@ -2,7 +2,6 @@
 #include "prph/harmony.h"
 
 #include <cmath>
-#include <cstring>
 
 #include "prph_constants.h"
 
@@ -32,36 +31,6 @@ float norm12(const float* v) {                                   // np.linalg.no
 }
 
 }  // namespace
-
-ScaleDegree scale_degree(int root, int quality, int key, int mode) {
-    const int interval = mod12(root - key);
-    const int* scale = mode == 0 ? H::MAJOR_SCALE : H::MINOR_SCALE;
-    const int scale_len = mode == 0 ? 7 : 8;
-    const int count = mode == 0 ? 10 : 8;
-    const int* keys = mode == 0 ? H::MAJOR_DEGREES_keys : H::MINOR_DEGREES_keys;
-    int found = -1;
-    for (int i = 0; i < count; ++i) {
-        if (keys[i] == interval) {
-            found = i;
-            break;
-        }
-    }
-    if (found < 0) return {H::OUT_OF_KEY_c0, H::OUT_OF_KEY_c1, H::OUT_OF_KEY_c2, H::FLARE_OUT};
-    const char* degree = mode == 0 ? H::MAJOR_DEGREES_c0[found] : H::MINOR_DEGREES_c0[found];
-    float tension = mode == 0 ? H::MAJOR_DEGREES_c1[found] : H::MINOR_DEGREES_c1[found];
-    const float warmth = mode == 0 ? H::MAJOR_DEGREES_c2[found] : H::MINOR_DEGREES_c2[found];
-    const bool dominant = std::strcmp(degree, "dominant") == 0;
-    if (mode == 1 && dominant && quality != H::CHORD_TONES_min) tension += H::DOMINANT_V_MAJOR;
-    if (quality == H::CHORD_TONES_dom7) tension += H::SEVENTH_TENSION;
-    bool outside = std::strcmp(degree, "borrowed") == 0;
-    for (int t = 0; t < H::CHORD_TONES_len[quality] && !outside; ++t) {
-        const int pc = (interval + H::CHORD_TONES[quality][t]) % 12;
-        bool in_scale = false;
-        for (int s = 0; s < scale_len; ++s) in_scale = in_scale || scale[s] == pc;
-        outside = !in_scale;
-    }
-    return {degree, std::fmin(1.0f, tension), warmth, outside ? H::FLARE_BORROWED : 0.0f};
-}
 
 ColourTurns colour_turns(const Harmony& h) {
     // the signature's major tonic, on the circle of fifths
@@ -132,13 +101,9 @@ void HarmonyTracker::reset() {
     peak_ = 0.0f;
     since_key_ = 0.0f;
     silent_t_ = 0.0f;
-    flare_ = 0.0f;
-    scale_chord_ = -1;
-    scale_key_ = -1;
 }
 
 Harmony HarmonyTracker::step(const float* chroma_now, float tonal, float dt) {
-    flare_ *= std::exp(-dt / H::FLARE_S);
     float sum = 0.0f;
     for (int i = 0; i < 12; ++i) sum += chroma_now[i];
     if (sum <= H::SOUND_FLOOR) {
@@ -210,10 +175,6 @@ void HarmonyTracker::chord(const float* chroma_now, float dt) {
 void HarmonyTracker::set_chord(int index) {
     cur_ = index;
     cand_ = -1;
-    if (key_ >= 0) {
-        const ScaleDegree sd = scale_degree(index % 12, index / 12, key_ % 12, key_ / 12);
-        flare_ = std::fmax(flare_, sd.flare);
-    }
 }
 
 void HarmonyTracker::update_key() {
@@ -284,21 +245,7 @@ Harmony HarmonyTracker::publish(float tonal) {
     out.key = {tonic, mode, key_conf_};
     const float weight = ramp(key_conf_, H::GATE_KEY, H::FULL_KEY) * ramp(out.chord.confidence, H::GATE_CHORD, H::FULL_CHORD)
                          * ramp(tonal, H::GATE_TONAL, H::FULL_TONAL);
-    if (out.chord.root == H::NO_ROOT) {
-        out.warmth = H::MODE_WARMTH[mode];
-        return out;
-    }
-    if (scale_chord_ != cur_ || scale_key_ != key_) {
-        const ScaleDegree sd = scale_degree(out.chord.root, out.chord.quality, tonic, mode);
-        scale_chord_ = cur_;
-        scale_key_ = key_;
-        scale_degree_ = sd.degree;
-        scale_tension_ = sd.tension;
-        scale_warmth_ = sd.warmth;
-    }
-    out.degree = scale_degree_;
-    out.tension = std::fmax(scale_tension_, flare_);
-    out.warmth = scale_warmth_;
+    if (out.chord.root == H::NO_ROOT) return out;
     out.weight = weight;
     return out;
 }

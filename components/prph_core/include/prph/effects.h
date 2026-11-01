@@ -1,7 +1,8 @@
 // prph::effects -- port of prph_strk/wled_effects.py `render` and every helper it calls: one spectrum chase with its
-// shadows drawn at a per-pixel energy, their movement, the melody sway (pinned), the bass walk, the groove's surges, the
-// rainbow, the music's colours (key/chord, colour_clock off; the old wheel is a setting), ticks and their rings, the
-// crash flash, the drop's swell, and the melody glow (a setting, off). See the .cpp for the order-sensitive update order.
+// shadows drawn at a per-pixel energy, their movement (the beat's alone: lines are lights), the groove's surges, the
+// rainbow, the music's colours (key/chord, colour_clock off; the old wheel is a setting), the melody glow and its ring (a
+// setting, off; drawn before the ticks), ticks and their rings, the crash flash and the drop's swell. See the .cpp for the
+// order-sensitive update order.
 //
 // The wide hits' constellation (or, with `interlace`, the interlaced animation) and the spark queue keyed on show time
 // live in the ticks' glow; `inertia` adds the springs (ShowSprings), the tick rise buffer and the sprung ring, crash,
@@ -28,6 +29,9 @@ constexpr int kMaxPixels = 288;     // the most pixels render() draws (2 x 144 v
 constexpr int kQueueMax = prph::wled_effects::WIDE_QUEUE_MAX;  // sparks waiting for their frame; past this the oldest drop
 constexpr int kMaxKernel = 2 * 24 + 1;  // the widest blur kernel: ceil(3 * 0.027 * (288 - 1)) = 24 taps each side
 constexpr int kMaxGlowKernel = 2 * 52 + 1;  // the coloured glow's: sigma 0.06 * 288 px, ceil(3 * 17.28) = 52 taps each side
+// The melody glow's ring: the ticks' ring widened by MELODY_GLOW_SIGMA / TICK_SIGMA, its surround sigma 0.027 x 0.02 / 0.009
+// = 0.06 of the strip, ceil(3 * 0.06 * (288 - 1)) = 52 taps each side.
+constexpr int kMaxGlowRingKernel = 2 * 52 + 1;
 
 // A distance in waves that grows without bound (the shadows' flow), kept as whole waves plus a fraction in [0, 1) so
 // float precision does not erode as a song goes on. Everything drawn from it is periodic in the wave (the shadows),
@@ -64,24 +68,15 @@ struct EffectState {
     float chase_travel = 0.0f;       // the beat clock in waves, kept mod 2 (only the calm sway's sin(pi x) and chase_phase read it)
     Wave shadow_flow;                // how far the shadows have flowed (the wild share of the travel, signed)
     float flow_dir = 1.0f;           // +1 toward the treble end, -1 back; a drop flips it
-    // The shadows' shift (flow + calm sway + walk + melody) as the Python's one number: whole waves and a part.
+    // The shadows' shift (flow + calm sway) as the Python's one number: whole waves and a part.
     int32_t shift_whole = 0;
     float shift_part = 0.0f;
     bool have_chase_speed = false;   // chase_speed is None until the first frame
     float chase_speed = 0.0f;        // waves per second, eased
     float surge = 0.0f;
     float last_hit = 0.0f;
-    float walk_waves = 0.0f;
-    float melody_waves = 0.0f;
-    float flow_give = 1.0f;
     bool have_sound = false;
     float sound = 0.0f;              // the sound's brightness (Timbre.centroid), eased
-    Wave beat_flow;                  // the flow as if no melody led ...
-    int32_t beat_whole = 0;          // ... and the shadows' shift so, without the melody's own move: the rainbow's pace
-    float beat_part = 0.0f;
-    bool have_beat_from = false;
-    int32_t beat_from_whole = 0;
-    float beat_from_part = 0.0f;
     bool have_rainbow_from = false;
     int32_t rainbow_from_whole = 0;
     float rainbow_from_part = 0.0f;
@@ -154,6 +149,9 @@ struct EffectState {
     float kernel_step = 0.0f;        // the pixel step the blur kernels were built for (it follows n and mirror; 0: not yet)
     int kernel_r[2] = {0, 0};
     float kernel[2][kMaxKernel] = {};
+    float glow_ring_step = 0.0f;     // ... and the melody glow's ring's (its own, wider kernels)
+    int glow_ring_r[2] = {0, 0};
+    float glow_ring_kernel[2][kMaxGlowRingKernel] = {};
 #if PRPH_GLOW_COLOUR
     int glow_kernel_n = 0;            // the pixel count the coloured glow's picture-hue blur kernel was built for (0: not yet)
     int glow_kernel_r = 0;

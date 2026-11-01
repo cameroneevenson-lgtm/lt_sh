@@ -37,7 +37,7 @@ constexpr float SILENT_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log
 constexpr float BASS_AVG_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log(1.0 - 0.1)
 }  // namespace prph::light_show
 
-// ---- tempo (prph_strk/tempo.py): 186 constants
+// ---- tempo (prph_strk/tempo.py): 182 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -179,10 +179,6 @@ constexpr float LOCK_HI = 0.55f;
 constexpr float LOCK_N_FULL = 3.0f;
 constexpr float LOCK_SLIP_N = 4.0f;
 constexpr float LOCK_SLIP_R = 0.45f;
-constexpr int BAR_BEATS = 4;
-constexpr float BAR_DECAY = 0.6f;
-constexpr float BAR_WINDOW = 0.25f;
-constexpr float BAR_CONTRAST_FULL = 1.0f;
 constexpr float CLOCK_PARITY_TAU_S = 8.0f;
 constexpr bool BEAT_BLEND = false;
 constexpr float BLEND_VOTE_S = 4.0f;
@@ -290,7 +286,7 @@ inline constexpr float NO_CHROMA[12] = {
 };
 }  // namespace prph::timbre
 
-// ---- harmony (prph_strk/harmony.py): 50 constants
+// ---- harmony (prph_strk/harmony.py): 39 constants
 namespace prph::harmony {
 // harmony.NOTE_NAMES: tuple of 12 strings
 inline constexpr const char* const NOTE_NAMES[12] = {
@@ -335,47 +331,6 @@ constexpr float GATE_CHORD = 0.2f;
 constexpr float FULL_CHORD = 0.7f;
 constexpr float GATE_TONAL = 0.25f;
 constexpr float FULL_TONAL = 0.5f;
-constexpr float FLARE_S = 1.2f;
-// harmony.MAJOR_SCALE: frozenset, sorted of 7 ints
-inline constexpr int MAJOR_SCALE[7] = {0, 2, 4, 5, 7, 9, 11};
-// harmony.MINOR_SCALE: frozenset, sorted of 8 ints
-inline constexpr int MINOR_SCALE[8] = {0, 2, 3, 5, 7, 8, 10, 11};
-// harmony.MAJOR_DEGREES: dict of 10, keyed by int; parallel arrays in key order
-enum MAJOR_DEGREES_Index : int { MAJOR_DEGREES_k0 = 0, MAJOR_DEGREES_k2 = 1, MAJOR_DEGREES_k4 = 2, MAJOR_DEGREES_k5 = 3, MAJOR_DEGREES_k7 = 4, MAJOR_DEGREES_k9 = 5, MAJOR_DEGREES_k11 = 6, MAJOR_DEGREES_k3 = 7, MAJOR_DEGREES_k8 = 8, MAJOR_DEGREES_k10 = 9, MAJOR_DEGREES_COUNT = 10 };
-inline constexpr int MAJOR_DEGREES_keys[10] = {
-    0, 2, 4, 5, 7, 9, 11, 3,
-    8, 10,
-};
-inline constexpr const char* const MAJOR_DEGREES_c0[10] = {
-    "tonic", "supertonic", "mediant", "subdominant", "dominant", "submediant", "leading", "borrowed",
-    "borrowed", "borrowed",
-};
-inline constexpr float MAJOR_DEGREES_c1[10] = {
-    0.0f, 0.25f, 0.15f, 0.3f, 0.8f, 0.1f, 0.7f, 0.45f,
-    0.45f, 0.45f,
-};
-inline constexpr float MAJOR_DEGREES_c2[10] = {
-    0.2f, 0.15f, 0.2f, 0.25f, -0.1f, -0.1f, -0.2f, -0.2f,
-    -0.2f, -0.1f,
-};
-// harmony.MINOR_DEGREES: dict of 8, keyed by int; parallel arrays in key order
-enum MINOR_DEGREES_Index : int { MINOR_DEGREES_k0 = 0, MINOR_DEGREES_k2 = 1, MINOR_DEGREES_k3 = 2, MINOR_DEGREES_k5 = 3, MINOR_DEGREES_k7 = 4, MINOR_DEGREES_k8 = 5, MINOR_DEGREES_k10 = 6, MINOR_DEGREES_k11 = 7, MINOR_DEGREES_COUNT = 8 };
-inline constexpr int MINOR_DEGREES_keys[8] = {0, 2, 3, 5, 7, 8, 10, 11};
-inline constexpr const char* const MINOR_DEGREES_c0[8] = {"tonic", "supertonic", "mediant", "subdominant", "dominant", "submediant", "subtonic", "leading"};
-inline constexpr float MINOR_DEGREES_c1[8] = {0.0f, 0.35f, 0.1f, 0.3f, 0.55f, 0.2f, 0.45f, 0.7f};
-inline constexpr float MINOR_DEGREES_c2[8] = {-0.15f, -0.2f, 0.1f, -0.25f, -0.3f, 0.0f, -0.1f, -0.3f};
-// harmony.OUT_OF_KEY: mixed tuple, one constant per element
-constexpr const char* OUT_OF_KEY_c0 = "out";
-constexpr float OUT_OF_KEY_c1 = 0.8f;
-constexpr float OUT_OF_KEY_c2 = -0.3f;
-constexpr float DOMINANT_V_MAJOR = 0.3f;
-constexpr float SEVENTH_TENSION = 0.1f;
-constexpr float FLARE_BORROWED = 0.6f;
-constexpr float FLARE_OUT = 1.0f;
-// harmony.MODE_WARMTH: dict of 2, keyed by str; parallel arrays in key order
-enum MODE_WARMTH_Index : int { MODE_WARMTH_major = 0, MODE_WARMTH_minor = 1, MODE_WARMTH_COUNT = 2 };
-inline constexpr const char* const MODE_WARMTH_keys[2] = {"major", "minor"};
-inline constexpr float MODE_WARMTH[2] = {0.15f, -0.15f};
 // harmony.CHORD_TONES: dict of 3, keyed by str; parallel arrays in key order
 enum CHORD_TONES_Index : int { CHORD_TONES_maj = 0, CHORD_TONES_min = 1, CHORD_TONES_dom7 = 2, CHORD_TONES_COUNT = 3 };
 inline constexpr const char* const CHORD_TONES_keys[3] = {"maj", "min", "dom7"};
@@ -398,33 +353,6 @@ inline constexpr float KS_MINOR[12] = {
 constexpr int COLOUR_REACH_FIFTHS = 3;
 // skipped SILENT: an object (Harmony(...)), not data
 }  // namespace prph::harmony
-
-// ---- bass_walk (prph_strk/bass_walk.py): 23 constants
-namespace prph::bass_walk {
-constexpr bool WALK = false;
-constexpr int WALK_WINDOW = 4096;
-constexpr float WALK_LO_HZ = 35.0f;
-constexpr float WALK_HI_HZ = 200.0f;
-constexpr float WALK_PEAK_SHARE = 0.3f;
-constexpr float WALK_PROMINENCE = 4.0f;
-constexpr float WALK_OVERTONE_SHARE = 0.1f;
-constexpr float WALK_OVERTONE_SPAN = 0.03f;
-constexpr float WALK_FLOOR_DB = -55.0f;
-constexpr float WALK_HOLD_S = 0.06f;
-constexpr float WALK_HOLD_SEMITONES = 0.5f;
-constexpr float WALK_DECAY_DB = 2.5f;
-constexpr float WALK_MIN_STEP = 0.6f;
-constexpr float WALK_ATTACK_DB = 4.0f;
-constexpr float WALK_ATTACK_DIP_S = 0.06f;
-constexpr float WALK_ATTACK_S = 0.25f;
-constexpr float WALK_LEGATO_STEP = 1.5f;
-constexpr float WALK_SETTLE_S = 0.2f;
-constexpr float WALK_MAX_STEP = 9.0f;
-constexpr float WALK_CENTRE_TAU_S = 6.0f;
-constexpr float WALK_RANGE = 7.0f;
-constexpr float WALK_FADE_S = 2.0f;
-constexpr float WALK_RISE_S = 0.3f;
-}  // namespace prph::bass_walk
 
 // ---- melody (prph_strk/melody.py): 32 constants
 namespace prph::melody {
@@ -498,7 +426,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 128 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 124 constants
 namespace prph::wled_effects {
 constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CHASE_SAT = 1.0f;
@@ -514,15 +442,11 @@ constexpr float SHADOW_W_LOUD = 0.12f;
 constexpr float SHADOW_W_QUIET = 0.18f;
 constexpr float SHADOW_CALM_DEPTH = 0.3f;
 constexpr float SHADOW_BEAT_PINCH = 0.25f;
-constexpr float WALK_WAVES_PER_SEMITONE = 0.08f;
-constexpr float WALK_GLIDE_S = 0.05f;
 constexpr float MELODY_WAVES_PER_SEMITONE = 0.1f;
-constexpr float MELODY_GLIDE_S = 0.06f;
-constexpr float MELODY_YIELD = 0.9f;
-constexpr float MELODY_YIELD_FROM = 0.2f;
-constexpr float MELODY_YIELD_FULL = 0.6f;
 constexpr float MELODY_BEND_WAVES_PER_SEMITONE = 0.3f;
-constexpr float MELODY_PIN_YIELD = 1.0f;
+constexpr float MELODY_GLIDE_S = 0.06f;
+constexpr float MELODY_LEAD_FROM = 0.2f;
+constexpr float MELODY_LEAD_FULL = 0.6f;
 constexpr float MELODY_GLOW_REACH = 0.3f;
 constexpr float MELODY_GLOW_EDGE = 0.12f;
 constexpr float MELODY_GLOW_SIGMA = 0.02f;

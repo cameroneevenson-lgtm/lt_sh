@@ -97,7 +97,6 @@ void Core::restart() {
     crash_.init(rate);
     pitch_.init();
     pitch_.set_curve(cfg_.mic_curve ? curve2048_ : nullptr);
-    walk_.init(rate, frame_s);
     melody_.init(rate, frame_s);
     wide_.init(rate);
     wide_.set_curve(cfg_.mic_curve ? curve512_ : nullptr);
@@ -276,8 +275,7 @@ void Core::analyse(Features& out) {
     if (timed) lt = lap(kStTimbre, lt);
     const bool heard = onset > 0.0f;
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
-    // Listener.step: the blend, then the groove (the Kalman clock's, run inside tempo_.step). The Python's TempoTracker also
-    // steps a BarTracker, which no Features field reads any more: not ported.
+    // Listener.step: the blend, then the groove (the Kalman clock's, run inside tempo_.step).
     if (timed) lt = lap(kStTempo, lt);
     int n_beats = 0;
     float beats[kMaxBeats][3] = {};
@@ -302,12 +300,10 @@ void Core::analyse(Features& out) {
     const float crash = crash_.step(spectrum, dt);
     if (timed) lt = lap(kStCrash, lt);
 
-    // the bass walk and the melody on the shared 2048-point pitch spectrum; the wide hits stepped as the samples came
+    // the melody on the 2048-point pitch spectrum; the wide hits stepped as the samples came
     const PitchScratch pscratch{buf_->fft_out, buf_->fft_out, buf_->fft_out};  // in place
     pitch_.step(pscratch);
     if (timed) lt = lap(kStPitch, lt);
-    const float walk = walk_.step(pitch_, dt);
-    if (timed) lt = lap(kStWalk, lt);
     const Lead lead = melody_.step(pitch_, dt);
     if (timed) lt = lap(kStMelody, lt);
     contrast_.step(spectrum, rms_db, dt);
@@ -327,13 +323,11 @@ void Core::analyse(Features& out) {
         f.pulse[i] = tf.pulse[i];
     }
     f.beat = analyzer_.beat();
-    f.onset = onset;
     f.hit = mood_.hit;
     f.mood = mood;
     f.bpm = tempo_.bpm();
     f.confidence = tempo_.confidence();
     f.phase = tempo_.phase();
-    f.loud = mood_.loud;
     f.t = static_cast<float>(t);
     f.n_ticks = ticks_.n_ticks();
     for (int i = 0; i < f.n_ticks; ++i) {
@@ -342,7 +336,6 @@ void Core::analyse(Features& out) {
     }
     f.entrance = entrance_.level;
     f.crash = crash;
-    f.kick = ticks_.kick();
     f.perc_share = tf.perc_share;
     f.key_hue = tf.key_hue;
     f.tonal = tf.tonal;
@@ -351,7 +344,6 @@ void Core::analyse(Features& out) {
     f.key_turn = turns.key_turn;
     f.key_conf = turns.key_conf;
     f.chord_turn = turns.chord_turn;
-    f.lock = tempo_.lock();
     if (cfg_.beat_blend) {
         f.n_beats = n_beats;
         for (int i = 0; i < n_beats; ++i)
@@ -360,13 +352,9 @@ void Core::analyse(Features& out) {
     f.n_groove = kalman_.n_groove();
     for (int i = 0; i < f.n_groove; ++i)
         for (int c = 0; c < 3; ++c) f.groove[i][c] = kalman_.groove()[i][c];
-    f.walk = walk;
-    f.walk_weight = walk_.weight();
-    f.melody = lead.sway;
     f.melody_weight = lead.weight;
     f.melody_note = lead.note;
     f.melody_bend = lead.bend;
-    f.melody_pin = true;
     f.melody_glow = cfg_.melody_glow;
     f.rainbow = true;
     f.colour_clock = cfg_.colour_clock;
@@ -394,9 +382,6 @@ void Core::analyse(Features& out) {
     for (int i = 0; i < p.n_events; ++i) p.events[i] = kalman_.state().events[i];
     p.melody_pitch = melody_.pitch();
     p.melody_notes = melody_.notes();
-    p.walk_note = walk_.note();
-    p.walk_pitch = walk_.pitch();
-    p.walk_steps = walk_.steps();
     if (timed) {
         lap(kStFeatures, lt);
         lap(kStAnalyseTotal, start);
@@ -406,8 +391,8 @@ void Core::analyse(Features& out) {
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
-        "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "walk",
-        "melody",        "contrast",   "features",  "beat blend", "analyse total"};
+        "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "melody",
+        "contrast",      "features",   "beat blend", "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

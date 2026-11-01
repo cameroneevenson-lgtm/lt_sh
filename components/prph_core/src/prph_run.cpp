@@ -5,8 +5,8 @@
 //            [--n-virtual 144] [--n-leds 288] [--mirror] [--silence-gate] [--seconds S] [--bench] [--profile]
 // INPUT is mono 22.05 kHz audio: 16-bit little-endian PCM (converted x / 32768.0f), or raw float32 with --f32.
 // Writes JSONL (stdout by default) in tools/esp_profile.py's format: one {"k":"a",...} line per analysis with every Features
-// field and the profile's extras (flux, rise, rms_db, density, chroma_now, chord, key, events, melody_pitch, melody_notes,
-// walk_note, walk_pitch, walk_steps; NaN where there is nothing to read), then draw_fps / analysis_hz {"k":"d",...} lines
+// field and the profile's extras (flux, rise, rms_db, density, chroma_now, chord, key, events, melody_pitch, melody_notes;
+// NaN where there is nothing to read), then draw_fps / analysis_hz {"k":"d",...} lines
 // (draw k at k / draw_fps s) with the finished frame's SHA-1 (G R B wire order) and every pixel's R G B bytes as hex ("rgb").
 // --variant sets the look first (live: inertia + dither + brightness 0.35; live2: + lock, coloured glow, colour_hits, clear_hits; as esp_profile.VARIANTS); the flags change it.
 // --mic-curve applies prph_mic_curve.h and MIC_GAIN, as esp_profile.py --mic-curve does. --bench prints the mean and worst
@@ -83,7 +83,7 @@ void chord_name(const prph::HarmonyChord& c, char* out, size_t n) {
 }
 
 void key_name(const prph::HarmonyKey& k, char* out, size_t n) {
-    std::snprintf(out, n, "%s %s", prph::harmony::NOTE_NAMES[k.tonic], prph::harmony::MODE_WARMTH_keys[k.mode]);
+    std::snprintf(out, n, "%s %s", prph::harmony::NOTE_NAMES[k.tonic], (k.mode == 0 ? "major" : "minor"));
 }
 
 const char* event_name(prph::ClockEvent e) {
@@ -100,20 +100,17 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     std::fprintf(f, "{\"k\":\"a\",\"i\":%ld", index);
     put_arr(f, "levels", x.levels, 3);
     put_f(f, "beat", x.beat);
-    put_f(f, "onset", x.onset);
     put_f(f, "hit", x.hit);
     put_f(f, "mood", x.mood);
     put_f(f, "bpm", x.bpm);
     put_f(f, "confidence", x.confidence);
     put_f(f, "phase", x.phase);
-    put_f(f, "loud", x.loud);
     put_f(f, "t", x.t);
     put_arr(f, "lift", x.lift, 3);
     put_rows(f, "ticks", &x.ticks[0][0], x.n_ticks, 2);
     put_rows(f, "echoes", &x.echoes[0][0], x.n_echoes, 2);
     put_f(f, "entrance", x.entrance);
     put_f(f, "crash", x.crash);
-    put_f(f, "kick", x.kick);
     put_arr(f, "pulse", x.pulse, 3);
     put_f(f, "perc_share", x.perc_share);
     put_f(f, "key_hue", x.key_hue);
@@ -123,16 +120,11 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_b(f, "colour_clock", x.colour_clock);
     put_f(f, "tonal", x.tonal);
     put_f(f, "centroid", x.centroid);
-    put_f(f, "lock", x.lock);
     put_rows(f, "beats", &x.beats[0][0], x.n_beats, 3);
     put_rows(f, "groove", &x.groove[0][0], x.n_groove, 3);
-    put_f(f, "walk", x.walk);
-    put_f(f, "walk_weight", x.walk_weight);
-    put_f(f, "melody", x.melody);
     put_f(f, "melody_weight", x.melody_weight);
     put_f(f, "melody_note", x.melody_note);
     put_f(f, "melody_bend", x.melody_bend);
-    put_b(f, "melody_pin", x.melody_pin);
     put_b(f, "melody_glow", x.melody_glow);
     put_b(f, "rainbow", x.rainbow);
     put_f(f, "wide", x.wide);
@@ -153,9 +145,6 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     std::fputc(']', f);
     put_f(f, "melody_pitch", p.melody_pitch);
     put_i(f, "melody_notes", p.melody_notes);
-    put_f(f, "walk_note", p.walk_note);
-    put_f(f, "walk_pitch", p.walk_pitch);
-    put_i(f, "walk_steps", p.walk_steps);
     std::fputs("}\n", f);
 }
 

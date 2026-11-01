@@ -8,16 +8,9 @@
 namespace prph {
 
 namespace {
-namespace bw = bass_walk;
 namespace mel = melody;
 constexpr float kTwoPi = 6.28318530717958647692f;
-constexpr float kInf = std::numeric_limits<float>::infinity();
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-
-// Float32 vs the Python's float64 timers: k frames of dt summed in float64 land on (or a hair under) k x dt, and the
-// "timer <= threshold" tests count that frame in; the same sums in float32 can land a hair over. This much slack
-// (harmony.cpp's kTimerEps pattern: ~1000x the float32 rounding of the sums, 2000x smaller than a 0.02 s step) keeps it.
-constexpr float kTimerEps = 1e-5f;
 
 // ---- the integer model of the Python's double arithmetic (init only) -----------------------------------------------
 // Every value is an integer count of 2^-56 (exact for the doubles here: semis in [0.1, 33), pitches in [50, 84),
@@ -247,13 +240,6 @@ int64_t exact_lo_midi_u56(float lo_hz, bool& ok) {
 // semis[j] = j / MEL_GRID as the double numpy holds, x 2^56
 int64_t semis_u56(int j) { return dbl_u56(static_cast<uint64_t>(j), static_cast<uint64_t>(mel::MEL_GRID)); }
 
-float median_of(const float* v, int n) {  // np.median of n <= kWalkMaxHold values
-    float tmp[kWalkMaxHold];
-    std::copy(v, v + n, tmp);
-    std::sort(tmp, tmp + n);
-    return (n & 1) ? tmp[n / 2] : (tmp[n / 2 - 1] + tmp[n / 2]) / 2.0f;
-}
-
 float ease(float dt, float tau) { return 1.0f - std::exp(-dt / tau); }
 
 // What Melody::init's integer model needs of its constants (exact_lo_midi_u56, decimal_u56, the kin mask), checked where
@@ -327,139 +313,6 @@ void PitchSpectrum::step(const PitchScratch& scratch) {
     }
 }
 
-// ---- BassWalk -----------------------------------------------------------------------------------------------------------
-
-void BassWalk::init(float rate, float frame_s) {
-    std::memset(&s_, 0, sizeof(s_));
-    // np.searchsorted(rfftfreq, f): the first bin whose frequency >= f
-    const float bin_hz = rate / static_cast<float>(kPitchWindow);
-    auto first_at = [&](float f) {
-        int k = 0;
-        while (k < kPitchBins && static_cast<float>(k) * bin_hz < f) ++k;
-        return k;
-    };
-    s_.lo = first_at(bw::WALK_LO_HZ);
-    s_.hi = std::min(first_at(bw::WALK_HI_HZ) + 1, s_.lo + kWalkMaxBand);
-    s_.bin_hz = bin_hz;
-    s_.hold = std::min(kWalkMaxHold, frames_spanning(bw::WALK_HOLD_S, frame_s));
-    s_.levels_cap = std::min(kWalkMaxLevels, frames_spanning(bw::WALK_ATTACK_DIP_S, frame_s) + 1);
-    s_.since_attack = kInf;
-    s_.note_age = kInf;
-    s_.note = kNaN;
-    s_.pitch = kNaN;
-}
-
-bool BassWalk::find_pitch(const PitchSpectrum& spectrum, float dt, float& midi, float& db) {
-    const float* spec = spectrum.spectrum();
-    const float* band = spec + s_.lo;
-    const int n = s_.hi - s_.lo;
-    float power = 0.0f;
-    for (int i = 0; i < n; ++i) power += band[i] * band[i];
-    const float level = 10.0f * std::log10(power / static_cast<float>(n) + 1e-20f);
-    if (s_.n_levels == s_.levels_cap) {
-        std::memmove(s_.levels, s_.levels + 1, static_cast<size_t>(s_.levels_cap - 1) * sizeof(float));
-        --s_.n_levels;
-    }
-    s_.levels[s_.n_levels++] = level;
-    float rise = 0.0f;
-    if (s_.n_levels > 1) {
-        float low = s_.levels[0];
-        for (int i = 1; i < s_.n_levels - 1; ++i) low = std::fmin(low, s_.levels[i]);
-        rise = level - low;
-    }
-    s_.since_attack = rise >= bw::WALK_ATTACK_DB ? 0.0f : s_.since_attack + dt;
-    bool any = false;
-    float top = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        any = any || band[i] > 0.0f;
-        top = std::fmax(top, band[i]);
-    }
-    if (n < 3 || !any) return false;
-    if (spectrum.rms_db() < bw::WALK_FLOOR_DB) return false;
-    float sorted[kWalkMaxBand];
-    std::copy(band, band + n, sorted);
-    std::sort(sorted, sorted + n);
-    const float floor = (n & 1) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0f;
-    for (int i = 1; i < n - 1; ++i) {
-        if (!(band[i] > band[i - 1] && band[i] >= band[i + 1])) continue;  // a local peak ...
-        if (!(band[i] >= bw::WALK_PEAK_SHARE * top && band[i] >= bw::WALK_PROMINENCE * floor)) continue;  // ... strong
-        // a, b, c = log(v + 1e-12) of the three bins; a - 2b + c and a - c as logs of ratios, which float32 holds to
-        // ~1e-7 where the differences of the logs themselves would cancel (a flat peak: curve near 0)
-        const float v0 = band[i - 1] + 1e-12f, v1 = band[i] + 1e-12f, v2 = band[i + 1] + 1e-12f;
-        const float curve = std::log(v0 / v1) + std::log(v2 / v1);
-        const float shift = curve < 0.0f ? 0.5f * std::log(v0 / v2) / curve : 0.0f;
-        const float at = static_cast<float>(s_.lo + i) + shift;  // the peak, in bins
-        // _overtone(spec, 2 at): the strongest bin within WALK_OVERTONE_SPAN of twice it
-        const float twice = 2.0f * at;
-        const int o_lo = static_cast<int>(std::floor(twice * (1.0f - bw::WALK_OVERTONE_SPAN)));
-        const int o_hi = static_cast<int>(std::ceil(twice * (1.0f + bw::WALK_OVERTONE_SPAN))) + 1;
-        float overtone = 0.0f;
-        if (o_hi <= kPitchBins) {
-            for (int k = o_lo; k < o_hi; ++k) overtone = std::fmax(overtone, spec[k]);
-        }
-        if (overtone >= bw::WALK_OVERTONE_SHARE * band[i]) {
-            midi = 69.0f + 12.0f * std::log2(at * s_.bin_hz / 440.0f);
-            db = 20.0f * std::log10(band[i] + 1e-12f);
-            return true;
-        }
-    }
-    return false;
-}
-
-float BassWalk::step(const PitchSpectrum& spec, float dt) {
-    float found_pitch = 0.0f, found_db = 0.0f;
-    const bool found = find_pitch(spec, dt, found_pitch, found_db);
-    s_.pitch = found ? found_pitch : kNaN;
-    if (!found) {
-        s_.n_held = 0;
-    } else {
-        if (s_.n_held == s_.hold) {
-            std::memmove(s_.held_pitch, s_.held_pitch + 1, static_cast<size_t>(s_.hold - 1) * sizeof(float));
-            std::memmove(s_.held_db, s_.held_db + 1, static_cast<size_t>(s_.hold - 1) * sizeof(float));
-            --s_.n_held;
-        }
-        s_.held_pitch[s_.n_held] = found_pitch;
-        s_.held_db[s_.n_held] = found_db;
-        ++s_.n_held;
-    }
-    bool is_held = false;
-    float held = 0.0f;
-    if (s_.n_held == s_.hold) {
-        const float mid = median_of(s_.held_pitch, s_.n_held);
-        float worst = 0.0f;
-        for (int i = 0; i < s_.n_held; ++i) worst = std::fmax(worst, std::fabs(s_.held_pitch[i] - mid));
-        if (worst <= bw::WALK_HOLD_SEMITONES && s_.held_db[0] - s_.held_db[s_.n_held - 1] <= bw::WALK_DECAY_DB) {
-            is_held = true;
-            held = mid;
-        }
-    }
-    s_.note_age += dt;
-    const bool struck = s_.since_attack <= bw::WALK_ATTACK_S + kTimerEps;
-    const bool has_note = !std::isnan(s_.note);
-    if (is_held && has_note && s_.note_age <= bw::WALK_SETTLE_S + kTimerEps &&
-        std::fabs(held - s_.note) < bw::WALK_LEGATO_STEP) {
-        s_.level += held - s_.note;  // the same note, read again as it settles
-        s_.note = held;
-    } else if (is_held && (!has_note || std::fabs(held - s_.note) >= bw::WALK_LEGATO_STEP ||
-                           (struck && std::fabs(held - s_.note) >= bw::WALK_MIN_STEP))) {
-        if (has_note) {
-            float step = held - s_.note;
-            while (step > bw::WALK_MAX_STEP) step -= 12.0f;
-            while (step < -bw::WALK_MAX_STEP) step += 12.0f;
-            s_.level += step;
-            ++s_.steps;
-        }
-        s_.note = held;
-        s_.note_age = 0.0f;
-    }
-    s_.centre += (s_.level - s_.centre) * ease(dt, bw::WALK_CENTRE_TAU_S);
-    const float target = is_held ? 1.0f : 0.0f;
-    const float tau = is_held ? bw::WALK_RISE_S : bw::WALK_FADE_S;
-    s_.weight += (target - s_.weight) * ease(dt, tau);
-    s_.walk = std::fmin(bw::WALK_RANGE, std::fmax(-bw::WALK_RANGE, s_.level - s_.centre));
-    return s_.walk;
-}
-
 // ---- Melody -------------------------------------------------------------------------------------------------------------
 
 void Melody::init(float rate, float frame_s) {
@@ -507,7 +360,7 @@ void Melody::init(float rate, float frame_s) {
     s_.steady = std::min(kMelMaxRun, frames_spanning(mel::MEL_STEADY_S, frame_s));
     s_.last = -1;
     s_.pitch = -1;
-    s_.centre_at = s_.rest_at = s_.note_centre_at = -1;
+    s_.rest_at = s_.note_centre_at = -1;
     s_.rival = 1.0f;
     s_.exact_ok = ok;
 }
@@ -673,16 +526,6 @@ Lead Melody::step(const PitchSpectrum& spec, float dt) {
         if (s_.weight < 0.05f) s_.last = -1;  // a breath keeps the line; silence ends it
     }
     if (held && s_.last >= 0) {
-        const float last = mid_f(s_.last);
-        if (!s_.has_centre) {
-            s_.centre = last;
-            s_.centre_at = s_.last;
-            s_.has_centre = true;
-        }
-        if (clear != 0.0f && s_.last != s_.centre_at) {  // else the step is exactly 0 and the centre stays a grid pitch
-            s_.centre += (last - s_.centre) * ease(dt, mel::MEL_CENTRE_TAU_S) * clear;
-            s_.centre_at = -1;
-        }
         s_.since_note += dt * clear;
     }
     bool sounding = true;
@@ -696,9 +539,8 @@ Lead Melody::step(const PitchSpectrum& spec, float dt) {
     s_.weight += (target - s_.weight) * ease(dt, tau);
     Lead out;
     out.weight = s_.weight;
-    if (s_.last >= 0 && s_.has_centre && s_.has_rest && s_.has_note_centre) {
+    if (s_.last >= 0 && s_.has_rest && s_.has_note_centre) {
         const float last = mid_f(s_.last);
-        out.sway = s_.centre_at >= 0 ? fold_exact(s_.last, s_.centre_at) : fold(last - s_.centre);
         out.note = s_.rest_at >= 0 && s_.note_centre_at >= 0 ? fold_exact(s_.rest_at, s_.note_centre_at)
                                                               : fold(s_.rest - s_.note_centre);
         out.bend = std::fmin(mel::MEL_BEND_RANGE, std::fmax(-mel::MEL_BEND_RANGE, last - s_.rest));
@@ -713,8 +555,8 @@ float Melody::fold(float apart) {  // melody._fold
     return std::fmin(mel::MEL_RANGE, std::fmax(-mel::MEL_RANGE, apart));
 }
 
-// _fold(pitch a - pitch b) for two grid pitches, as the Python's doubles (a centre that has not moved off the grid can sit
-// exactly MEL_MAX_STEP from the line, where float32 would fold the other way). Every step is exact in float64 too:
+// _fold(pitch a - pitch b) for two grid pitches, as the Python's doubles (a note centre that has not moved off the grid can
+// sit exactly MEL_MAX_STEP from the rest, where float32 would fold the other way). Every step is exact in float64 too:
 // the difference is a multiple of 2^-47 under 33 in magnitude, and so is it minus 12.
 float Melody::fold_exact(int a, int b) const {
     int64_t apart = s_.mid[a] - s_.mid[b];

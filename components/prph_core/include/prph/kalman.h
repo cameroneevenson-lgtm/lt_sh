@@ -5,7 +5,7 @@
 // as the Python calls `self._clock.step(...)`; the GrooveMeter runs inside the same step right after the clock, on the
 // same inputs, as TempoTracker.step runs `self._groove.step(self.bpm, loop, onset_strength, now)` after it. The tracker's
 // phase/lock/nudge/sigma/trim come back through TempoClockOut; the clock's events and the groove places are read here.
-// BarTracker is not ported (no Features field reads it). BeatBlend is ported behind Config::beat_blend (off by
+// BeatBlend is ported behind Config::beat_blend (off by
 // default); Features.beats stays empty unless it is on.
 //
 // Use:  KalmanClock clock; clock.init(); TempoTracker tr; tr.init(&clock);  (the tracker's init does not reset the

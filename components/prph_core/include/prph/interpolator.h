@@ -25,7 +25,7 @@ public:
     void push(float t, const Features& f);
 
     // The Features to draw at time t (t at or after the latest push). Returns false, and leaves out untouched, before
-    // the first push. The first draw on an analysis delivers its events (ticks, echoes, onset, kick, and the wide hit with its
+    // the first push. The first draw on an analysis delivers its events (ticks, echoes, and the wide hit with its
     // sparks); later draws on it leave them empty. The STEP fields take the latest analysis as it is.
     bool at(float t, Features& out);
 

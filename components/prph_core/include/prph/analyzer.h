@@ -20,7 +20,7 @@ constexpr int kAnalyzerBands = 3;                               // bass, mid, tr
 // The multiplier at each bin of an fft_size-point FFT at `rate` Hz, from a prph_mic_curve.h-style table: n_bands
 // linear multipliers on log-spaced bands lo_hz..hi_hz, interpolated in dB against log frequency between the band
 // centres (geometric means) and held flat beyond them. out: fft_size / 2 + 1 floats. Serves the 1024 spectrum (here)
-// and the 2048 pitch spectrum (BassWalk / Melody) alike. Run once at init: it calls logf/powf.
+// and the 2048 pitch spectrum (Melody) alike. Run once at init: it calls logf/powf.
 void build_mic_curve_bins(const float* curve, int n_bands, float lo_hz, float hi_hz, int fft_size, float rate,
                           float* out);
 

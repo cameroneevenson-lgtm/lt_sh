@@ -93,7 +93,6 @@ enum Stage : int {
     kStEntranceMood,    // Entrance.step, the strongest tick and Mood.step
     kStCrash,
     kStPitch,           // PitchSpectrum.step: the 2048-point FFT
-    kStWalk,
     kStMelody,
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
@@ -123,9 +122,6 @@ struct Probe {
     ClockEvent events[kMaxClockEvents] = {};
     float melody_pitch = 0.0f;      // MIDI or NaN
     int melody_notes = 0;
-    float walk_note = 0.0f;         // MIDI or NaN
-    float walk_pitch = 0.0f;
-    int walk_steps = 0;
 };
 
 class Core {
@@ -197,7 +193,6 @@ private:
     Mood mood_;
     Crash crash_;
     PitchSpectrum pitch_;
-    BassWalk walk_;
     Melody melody_;
     WideHits wide_;
     bool wide_found_ = false;   // the strongest wide hit since the last analysis

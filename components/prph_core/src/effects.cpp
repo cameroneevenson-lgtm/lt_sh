@@ -5,13 +5,13 @@
 // pure, so it is folded into one per-pixel pass):
 //   1. dt, update_surge (the drop's lift), m; the per-pixel energy is max(m, CONTRAST_LIFT x the lift there)
 //   2. move_shadows: speed (groove / beats / free), the eased chase speed, the drop's freeze-and-snap, the travel and the
-//      flow, the calm sway, _step_with_the_tunes (bass walk, melody)
+//      flow, the calm sway (only the beat moves them: lines are lights)
 //   3. base_hue (the music's colour, or the old wheel), then rainbow_hue
 //   4. drawn_shadows (inertia: the shadows' spring and the sprung beat)
 //   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the beat ring (colour_hits: in the
 //      chase's own hue, hit_colours), the saturation scale and the brightness ceiling by the energy
-//   6. apply_ticks (crash flash, then tick_glow, then the ring), then apply_melody_glow (a no-op unless on); with
-//      [wled] clear_hits the melody glow first, then the ticks. spark_width widens every tick and spark
+//   6. apply_melody_glow (a no-op unless on: the glow, its ring taken back from beside it, then its light), then
+//      apply_ticks (crash flash, then tick_glow, then the ring); both share take_back. spark_width widens every tick and spark
 //   7. drop_accent (the swell), _final (colour_hits: a pixel over full scaled down whole) and the clip.
 //
 // With inertia (state.inertia) the drawing runs on springs (inertia.h): the beat ring, crash, drop lift and swell, the
@@ -195,23 +195,8 @@ inline float shadows(float x, const ShadowCtx& c, const Gaps& g, float depth) {
 
 // -- state updates ---------------------------------------------------------------------------------------------------
 
-// The bass walk's step and the melody's move on top of the beat's: both 0 without them.
-void step_with_the_tunes(const Features& f, float dt, EffectState& s, float lead) {
-    const float walk = W::WALK_WAVES_PER_SEMITONE * finite(f.walk) * clip01(finite(f.walk_weight));
-    s.walk_waves += (walk - s.walk_waves) * ease(dt, W::WALK_GLIDE_S);
-    s.shift_part += s.walk_waves;
-    s.beat_part += s.walk_waves;
-    float melody;
-    if (f.melody_pin) {  // pinned: the note's place, held while it is, and its bend drawn larger
-        melody = (W::MELODY_WAVES_PER_SEMITONE * finite(f.melody_note)
-                  + W::MELODY_BEND_WAVES_PER_SEMITONE * finite(f.melody_bend)) * lead;
-    } else {
-        melody = W::MELODY_WAVES_PER_SEMITONE * finite(f.melody) * lead;
-    }
-    s.melody_waves += (melody - s.melody_waves) * ease(dt, W::MELODY_GLIDE_S);
-    s.shift_part += s.melody_waves;
-}
-
+// The shadows move only with the beat (the clock, the groove, a drop's freeze and snap): a line of the music is a light
+// (the melody glow), never a push of the shadows.
 void move_shadows(const Features& f, float m, float dt, EffectState& s) {
     const float free_speed = W::CHASE_SPEED_CALM_HZ + (W::CHASE_SPEED_WILD_HZ - W::CHASE_SPEED_CALM_HZ) * m;
     const bool tempo_known = f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN;
@@ -247,30 +232,24 @@ void move_shadows(const Features& f, float m, float dt, EffectState& s) {
     }
     s.last_hit = f.hit;
     const float flowing = smoothstep(f.mood);  // the song's own mood: calm sways, wild flows
-    const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_YIELD_FROM, W::MELODY_YIELD_FULL));
-    const float give = 1.0f - (f.melody_pin ? W::MELODY_PIN_YIELD : W::MELODY_YIELD) * lead;  // 1 exactly without a lead
-    s.flow_give = give;
     const bool released = !(s.freezing && (f.t - s.freeze_from) < W::FREEZE_S - kTimeEdgeS);
     if (released) {
         s.chase_travel += s.pending_snap + s.chase_speed * dt;
-        s.shadow_flow.add(s.flow_dir * (s.pending_snap + give * flowing * s.chase_speed * dt));
-        s.beat_flow.add(s.flow_dir * (s.pending_snap + flowing * s.chase_speed * dt));
+        s.shadow_flow.add(s.flow_dir * (s.pending_snap + flowing * s.chase_speed * dt));
         s.pending_snap = 0.0f;
     }
     s.chase_travel -= 2.0f * std::floor(s.chase_travel * 0.5f);  // kept mod 2: sin(pi x) and the phase only
     s.chase_phase = frac01(s.chase_travel);
     const float sway = (1.0f - flowing) * W::SWAY_WAVES * std::sin(kPi * s.chase_travel);
     s.shift_whole = s.shadow_flow.whole;
-    s.shift_part = s.shadow_flow.frac + give * sway;
-    s.beat_whole = s.beat_flow.whole;
-    s.beat_part = s.beat_flow.frac + sway;
-    step_with_the_tunes(f, dt, s, lead);
+    s.shift_part = s.shadow_flow.frac + sway;
 }
 
-// How far round the wheel the shadows' lurches have pushed the colours (turns), settling back to 0.
+// How far round the wheel the shadows' lurches have pushed the colours (turns), settling back to 0. Only the beat moves
+// the shadows, so their shift is the beat's: the push is the travel beyond its steady pace.
 float rainbow_hue(const Features& f, float dt, EffectState& s) {
     if (!f.rainbow) {
-        s.have_rainbow_from = s.have_beat_from = false;
+        s.have_rainbow_from = false;
         s.rainbow_pace = s.rainbow_push = 0.0f;
         s.rainbow_in = 0.0f;
         return 0.0f;
@@ -278,23 +257,17 @@ float rainbow_hue(const Features& f, float dt, EffectState& s) {
     const float moved = s.have_rainbow_from
                             ? static_cast<float>(s.shift_whole - s.rainbow_from_whole) + (s.shift_part - s.rainbow_from_part)
                             : 0.0f;
-    const float beat_moved = s.have_beat_from
-                                 ? static_cast<float>(s.beat_whole - s.beat_from_whole) + (s.beat_part - s.beat_from_part)
-                                 : 0.0f;
-    s.have_rainbow_from = s.have_beat_from = true;
+    s.have_rainbow_from = true;
     s.rainbow_from_whole = s.shift_whole;
     s.rainbow_from_part = s.shift_part;
-    s.beat_from_whole = s.beat_whole;
-    s.beat_from_part = s.beat_part;
     if (dt > 0.0f) {
-        s.rainbow_pace += (beat_moved / dt - s.rainbow_pace) * ease(dt, W::RAINBOW_PACE_S);
+        s.rainbow_pace += (moved / dt - s.rainbow_pace) * ease(dt, W::RAINBOW_PACE_S);
         if (s.inertia) {  // the push builds over RAINBOW_RISE_S, then settles as before
             inertia::rise_decay(s.rainbow_in, s.rainbow_push,
                                 inertia::rise_decay_coeffs(dt, W::RAINBOW_RISE_S, W::RAINBOW_SETTLE_S));
-            s.rainbow_in += W::RAINBOW_RISE_GAIN * (moved - s.rainbow_pace * s.flow_give * dt);
+            s.rainbow_in += W::RAINBOW_RISE_GAIN * (moved - s.rainbow_pace * dt);
         } else {
-            s.rainbow_push = (s.rainbow_push * std::exp(-dt / W::RAINBOW_SETTLE_S) + moved)
-                             - s.rainbow_pace * s.flow_give * dt;
+            s.rainbow_push = (s.rainbow_push * std::exp(-dt / W::RAINBOW_SETTLE_S) + moved) - s.rainbow_pace * dt;
         }
     }
     return -pymin(W::RAINBOW_MAX, pymax(-W::RAINBOW_MAX, W::RAINBOW_HUE_PER_WAVE * s.rainbow_push));
@@ -754,6 +727,27 @@ void blur(const float* v, int n, int radius, const float* kernel, float* out) {
     }
 }
 
+// wled_effects._take_back: the picture with the light it is about to get (`added`, the sum over the pixels of that light's
+// channel mean) taken back TICK_CONSERVE times over in a soft ring around `glow`: the glow blurred by the surround kernel
+// less blurred by the core kernel, so it is hollow, nothing taken under the light itself. s.ring, blur_a and blur_b are
+// its scratch.
+void take_back(float* rgb, const float* glow, int n, float added, const float* surround, int surround_r,
+               const float* core, int core_r, EffectState& s) {
+    blur(glow, n, surround_r, surround, s.blur_a);
+    blur(glow, n, core_r, core, s.blur_b);
+    float under = 0.0f;  // the picture's light the ring falls on
+    for (int i = 0; i < n; ++i) {
+        s.ring[i] = pymax(0.0f, s.blur_a[i] - s.blur_b[i]);
+        under += ((rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]) * kThird) * s.ring[i];
+    }
+    if (!(under > 1e-9f)) return;
+    const float depth = pymin(W::TICK_DIP_MAX, W::TICK_CONSERVE * added / under);
+    for (int i = 0; i < n; ++i) {
+        const float keep = npclip(1.0f - depth * s.ring[i], 0.0f, 1.0f);
+        for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep;
+    }
+}
+
 // Add the ticks' glow, and take the same light back from the picture in a soft ring around them; a ringing crash
 // cymbal flashes the treble end white (colour_hits: in the picture's colour).
 void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s) {
@@ -787,15 +781,10 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
         make_kernel(W::TICK_CORE_SIGMA / denom, s.kernel_r[1], s.kernel[1]);
         s.kernel_step = denom;
     }
-    blur(glow, n, s.kernel_r[0], s.kernel[0], s.blur_a);
-    blur(glow, n, s.kernel_r[1], s.kernel[1], s.blur_b);
-    float under = 0.0f;  // the picture's light the ring falls on
     float added = 0.0f;
     const float tick_gain = s.clear_hits ? W::CLEAR_TICK_GAIN : W::TICK_GAIN;
     float hue[3];
     for (int i = 0; i < n; ++i) {
-        s.ring[i] = pymax(0.0f, s.blur_a[i] - s.blur_b[i]);
-        under += ((rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]) * kThird) * s.ring[i];
         const float* tint = (x[i] >= 2.0f / 3.0f) ? W::TICK_COLOUR_TREBLE : W::TICK_COLOUR;
         if (s.have_hit_hue) {
             hit_tint(s, i, hue);
@@ -804,9 +793,7 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
         const float g = tick_gain * glow[i];
         added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) * kThird;
     }
-    float depth = 0.0f;
-    const bool dip = under > 1e-9f;
-    if (dip) depth = pymin(W::TICK_DIP_MAX, W::TICK_CONSERVE * added / under);
+    take_back(rgb, glow, n, added, s.kernel[0], s.kernel_r[0], s.kernel[1], s.kernel_r[1], s);
     for (int i = 0; i < n; ++i) {
         const float* tint = (x[i] >= 2.0f / 3.0f) ? W::TICK_COLOUR_TREBLE : W::TICK_COLOUR;
         if (s.have_hit_hue) {
@@ -814,8 +801,7 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
             tint = hue;
         }
         const float g = tick_gain * glow[i];
-        const float keep = dip ? npclip(1.0f - depth * s.ring[i], 0.0f, 1.0f) : 1.0f;
-        for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep + g * tint[ch];
+        for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] + g * tint[ch];
     }
 }
 
@@ -905,8 +891,21 @@ float update_glow_motion(const Features& f, float dt, EffectState& s) {
     return s.glow_lean;
 }
 
+// A pixel's melody-glow colour: the trail's own (melody_glow_colour, once lit), else MELODY_GLOW_COLOUR.
+inline const float* glow_tint(const EffectState& s, bool colour, int i) {
+#if PRPH_GLOW_COLOUR
+    if (colour && s.have_glow_rgb) return s.glow_rgb + 3 * i;
+#else
+    (void)s;
+    (void)colour;
+    (void)i;
+#endif
+    return W::MELODY_GLOW_COLOUR;
+}
+
 // Add the melody glow ([wled] melody_glow): painted along the path it took since last frame, so a fast slide is a
-// smear, kept at the brightest of that and its fading trail; exactly the picture as it was without it. With
+// smear, kept at the brightest of that and its fading trail, and its light taken back from beside it (the ticks' ring,
+// widened by MELODY_GLOW_SIGMA / TICK_SIGMA, under the whole trail); exactly the picture as it was without it. With
 // melody_glow_colour (s.glow_colour) it is the picture's own hue, leaning with the bend, brighter as the pitch moves.
 void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectState& s) {
     if (!f.melody_glow) {
@@ -937,17 +936,14 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         glow[i] *= decay;
         if (glow[i] < kGlowFlush) glow[i] = 0.0f;
     }
-    const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_YIELD_FROM, W::MELODY_YIELD_FULL));
+    const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_LEAD_FROM, W::MELODY_LEAD_FULL));
     // The glow's gate is max(lead, MELODY_PRESENT_FLOOR * present); Features.melody_present is PC-only (the device has no
     // such field), so present is 0 here and the gate is the lead.
     const float present = 0.0f;
     const float gate = pymax(lead, W::MELODY_PRESENT_FLOOR * clip01(present));
-    float place;
-    if (f.melody_pin) {
-        place = W::MELODY_WAVES_PER_SEMITONE * finite(f.melody_note) + W::MELODY_BEND_WAVES_PER_SEMITONE * finite(f.melody_bend);
-    } else {
-        place = W::MELODY_WAVES_PER_SEMITONE * finite(f.melody);
-    }
+    // the note's place, held while it is, and its bend drawn larger
+    const float place =
+        W::MELODY_WAVES_PER_SEMITONE * finite(f.melody_note) + W::MELODY_BEND_WAVES_PER_SEMITONE * finite(f.melody_bend);
     if (gate <= 0.0f) {  // dark: hold the place, and come back on at it
         s.glow_lit = false;
     } else if (s.glow_lit) {
@@ -989,24 +985,31 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     s.have_melody_glow = true;
     s.glow_x = at;
     s.have_glow_x = gate > 0.0f;
-#if PRPH_GLOW_COLOUR
-    if (colour && s.have_glow_rgb) {
-        for (int i = 0; i < n; ++i) {
-            // clear_hits: painted over the picture, so it shows its own colour and never washes it toward white
-            const float keep = s.clear_hits ? 1.0f - pymin(glow[i], 1.0f) : 1.0f;
-            for (int ch = 0; ch < 3; ++ch) {
-                rgb[3 * i + ch] = s.clear_hits ? rgb[3 * i + ch] * keep + glow[i] * s.glow_rgb[3 * i + ch]
-                                               : rgb[3 * i + ch] + glow[i] * s.glow_rgb[3 * i + ch];
-            }
-        }
-        return;
-    }
-#endif
+    bool any = false;
+    float added = 0.0f;  // the light it adds: each pixel's channel mean, summed
     for (int i = 0; i < n; ++i) {
+        const float* c = glow_tint(s, colour, i);
+        any = any || (glow[i] != 0.0f);
+        added += ((glow[i] * c[0]) + (glow[i] * c[1]) + (glow[i] * c[2])) * kThird;
+    }
+    if (any) {
+        const float step = (n > 1) ? std::fabs(x[1] - x[0]) : 1.0f;
+        const float denom = pymax(step, 1e-9f);
+        if (s.glow_ring_step != denom) {  // the ticks' ring widened to the glow's width, cached on the pixel step
+            const float wide = W::MELODY_GLOW_SIGMA / W::TICK_SIGMA;
+            make_kernel(W::TICK_SURROUND_SIGMA * wide / denom, s.glow_ring_r[0], s.glow_ring_kernel[0]);
+            make_kernel(W::TICK_CORE_SIGMA * wide / denom, s.glow_ring_r[1], s.glow_ring_kernel[1]);
+            s.glow_ring_step = denom;
+        }
+        take_back(rgb, glow, n, added, s.glow_ring_kernel[0], s.glow_ring_r[0], s.glow_ring_kernel[1], s.glow_ring_r[1],
+                  s);
+    }
+    for (int i = 0; i < n; ++i) {
+        const float* c = glow_tint(s, colour, i);
+        // clear_hits: painted over the picture, so it shows its own colour and never washes it toward white
         const float keep = s.clear_hits ? 1.0f - pymin(glow[i], 1.0f) : 1.0f;
         for (int ch = 0; ch < 3; ++ch) {
-            rgb[3 * i + ch] = s.clear_hits ? rgb[3 * i + ch] * keep + glow[i] * W::MELODY_GLOW_COLOUR[ch]
-                                           : rgb[3 * i + ch] + glow[i] * W::MELODY_GLOW_COLOUR[ch];
+            rgb[3 * i + ch] = s.clear_hits ? rgb[3 * i + ch] * keep + glow[i] * c[ch] : rgb[3 * i + ch] + glow[i] * c[ch];
         }
     }
 }
@@ -1138,15 +1141,11 @@ void render(const Features& f, int n, bool mirror, EffectState& s, float* rgb) {
         rgb[3 * i + 2] = (grey + (b - grey) * sk) * top;
     }
 
-    // The hits: every hit in any band glows briefly at its pitch, most when the music is calm; and the melody glow (nothing
-    // without the option). With clear_hits the glow goes first, under the ticks, so their ring carves it round each spark.
-    if (s.clear_hits) {
-        apply_melody_glow(rgb, f, n, dt, s);
-        apply_ticks(rgb, f, n, m, dt, s);
-    } else {
-        apply_ticks(rgb, f, n, m, dt, s);
-        apply_melody_glow(rgb, f, n, dt, s);
-    }
+    // The melody glow and its ring first (nothing without the option), then the hits over it: every hit in any band glows
+    // briefly at its pitch, most when the music is calm. The glow's ring never eats a spark, and the ticks' ring carves the
+    // glow round each spark.
+    apply_melody_glow(rgb, f, n, dt, s);
+    apply_ticks(rgb, f, n, m, dt, s);
 
     // drop_accent: any drop (an entrance, or a sudden loud hit) swells the whole strip, at any mood
     float swell = pymax(clip01(f.entrance), clip01(f.hit));

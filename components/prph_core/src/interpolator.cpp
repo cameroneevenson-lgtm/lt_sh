@@ -53,15 +53,11 @@ bool Interpolator::at(float t, Features& out) {
             r.pulse[i] = lerp(prev_.pulse[i], cur_.pulse[i], u);
         }
         r.mood = lerp(prev_.mood, cur_.mood, u);
-        r.loud = lerp(prev_.loud, cur_.loud, u);
         r.perc_share = lerp(prev_.perc_share, cur_.perc_share, u);
         r.centroid = lerp(prev_.centroid, cur_.centroid, u);
         r.tonal = lerp(prev_.tonal, cur_.tonal, u);
         r.crash = lerp(prev_.crash, cur_.crash, u);
         r.entrance = lerp(prev_.entrance, cur_.entrance, u);
-        r.walk = lerp(prev_.walk, cur_.walk, u);
-        r.walk_weight = lerp(prev_.walk_weight, cur_.walk_weight, u);
-        r.melody = lerp(prev_.melody, cur_.melody, u);
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
@@ -86,11 +82,9 @@ bool Interpolator::at(float t, Features& out) {
         r.hit = cur_.hit * std::exp(-since / tempo::HIT_TAU_S);
     }
     if (delivered_) {
-        // EVENT: ticks, echoes, onset and kick are drawn once, on the first draw after their analysis.
+        // EVENT: ticks, echoes and the wideband hit are drawn once, on the first draw after their analysis.
         r.n_ticks = 0;
         r.n_echoes = 0;
-        r.onset = 0.0f;
-        r.kick = 0.0f;
         r.wide = 0.0f;
         r.n_wide_at = 0;
     }

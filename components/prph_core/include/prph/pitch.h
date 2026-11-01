@@ -1,9 +1,9 @@
-// prph pitch followers -- ports of bass_walk.BassWalk and melody.Melody (ESP32 plan task 27), both on ONE shared
-// 2048-point pitch spectrum at 22.05 kHz (PitchSpectrum), as tools/esp_profile.py's ESP32 profile runs them (there each
-// class takes its own rfft of the same samples through the same window: the same spectrum).
+// prph pitch follower -- the port of melody.Melody (ESP32 plan task 27) on a 2048-point pitch spectrum at 22.05 kHz
+// (PitchSpectrum), as tools/esp_profile.py's ESP32 profile runs it (there the class takes its own rfft of the same samples
+// through the same window: the same spectrum).
 //
 // Per analysis step:  spectrum.feed(hop samples, already times MIC_GAIN) -> spectrum.step(scratch)
-//                     -> walk.step(spectrum, dt) -> melody.step(spectrum, dt).
+//                     -> melody.step(spectrum, dt).
 // A reading with nothing to read (no note yet, no pitch this frame) is NaN, as in the profile's JSONL.
 //
 // Melody's decisions on its semitone grid (MEL_NEAR, MEL_JOIN, MEL_KIN_SPAN, the new note's octave) compare differences
@@ -39,15 +39,15 @@ struct PitchSpectrumState {
     float hann[kPitchWindow];      // np.hanning(2048): SYMMETRIC (n / 2047)
     float spectrum[kPitchBins];    // |rfft(buf * hann)| x curve
     const float* curve;            // kPitchBins multipliers (build_mic_curve_bins at 2048), or nullptr for unity
-    float rms_db;                  // 20 log10(rms(buf) + 1e-12): both followers' floor test
+    float rms_db;                  // 20 log10(rms(buf) + 1e-12): the melody's floor test
 };
 
-// The shared pitch FFT: one window, one rfft, one magnitude spectrum per analysis step, read by both followers.
+// The pitch FFT: one window, one rfft, one magnitude spectrum per analysis step, read by the melody.
 class PitchSpectrum {
 public:
     void init();
     void set_curve(const float* bins1025) { s_.curve = bins1025; }
-    void feed(const float* samples, size_t n);  // keeps the latest 2048 (BassWalk.step's / Melody.step's buffer)
+    void feed(const float* samples, size_t n);  // keeps the latest 2048 (Melody.step's buffer)
     void step(const PitchScratch& scratch);     // the spectrum and rms_db of the current buffer
     const float* spectrum() const { return s_.spectrum; }
     float rms_db() const { return s_.rms_db; }
@@ -59,52 +59,9 @@ private:
 };
 
 
-// ---- BassWalk -------------------------------------------------------------------------------------------------------
-
-constexpr int kWalkMaxHold = 8;     // capacity of the held ring: frames_spanning(WALK_HOLD_S) at 10 Hz analysis and up
-constexpr int kWalkMaxLevels = 8;   // ... and of the levels ring, frames_spanning(WALK_ATTACK_DIP_S) + 1
-constexpr int kWalkMaxBand = 64;    // bins in WALK_LO_HZ .. WALK_HI_HZ (16 at 22.05 kHz / 2048; init clamps)
-
-struct BassWalkState {
-    int lo, hi;                     // the band's bins: searchsorted(WALK_LO_HZ) .. searchsorted(WALK_HI_HZ) + 1
-    float bin_hz;
-    int hold;                       // frames_spanning(WALK_HOLD_S, frame_s)
-    int levels_cap;                 // frames_spanning(WALK_ATTACK_DIP_S, frame_s) + 1
-    float held_pitch[kWalkMaxHold];  // the held (pitch, dB), oldest first
-    float held_db[kWalkMaxHold];
-    int n_held;
-    float levels[kWalkMaxLevels];   // the band's dB, oldest first, this frame last
-    int n_levels;
-    float since_attack;             // +inf until the first attack
-    float note_age;                 // +inf until the first note
-    float note;                     // the last note, MIDI; NaN before the first
-    float level, centre, weight;
-    int steps;
-    float pitch;                    // this frame's fundamental, MIDI, or NaN
-    float walk;                     // the last step's output
-};
-
-class BassWalk {
-public:
-    void init(float rate, float frame_s);
-    // One frame: returns the walk (semitones from its centre); weight() is the second output.
-    float step(const PitchSpectrum& spec, float dt);
-    float walk() const { return s_.walk; }
-    float weight() const { return s_.weight; }
-    float note() const { return s_.note; }
-    float pitch() const { return s_.pitch; }
-    int steps() const { return s_.steps; }
-    const BassWalkState& state() const { return s_; }
-
-private:
-    bool find_pitch(const PitchSpectrum& spec, float dt, float& midi, float& db);
-    BassWalkState s_;
-};
-
 // ---- Melody ---------------------------------------------------------------------------------------------------------
 
-struct Lead {           // melody.Lead
-    float sway = 0.0f;
+struct Lead {           // melody.Lead (less present: PC-only)
     float note = 0.0f;
     float bend = 0.0f;
     float weight = 0.0f;
@@ -134,11 +91,11 @@ struct MelodyState {
     int n_levels;
     int pitch;                          // this frame's pitch (a candidate), or -1
     float rival;
-    bool has_centre, has_rest, has_note_centre;
-    float centre, rest, note_centre;
+    bool has_rest, has_note_centre;
+    float rest, note_centre;
     // The candidate each of them still exactly is (it starts on a grid pitch and stays there while its every step is
-    // exactly 0: no clear lead, no time led), or -1 once it has moved: _fold of two grid pitches is decided exactly.
-    int centre_at, rest_at, note_centre_at;
+    // exactly 0: no time led, or already there), or -1 once it has moved: _fold of two grid pitches is decided exactly.
+    int rest_at, note_centre_at;
     int64_t max_step_u;                 // MEL_MAX_STEP as the Python's double, x 2^56
     float since_note;
     float weight;
