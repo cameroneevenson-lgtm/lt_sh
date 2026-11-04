@@ -1,7 +1,9 @@
 // prph::effects -- port of prph_strk/wled_effects.py `render` and every helper it calls: one spectrum chase with its
 // shadows drawn at a per-pixel energy, their movement (the beat's alone: lines are lights), the groove's surges, the
 // rainbow, the music's colours (the key and chord, else the sound's brightness), the melody glow and its ring (drawn
-// before the ticks), ticks and their rings, the crash flash and the drop's swell, every flash in the picture's own colour.
+// before the hits), the ticks and echoes as collapsing Dirichlet kernels (their dark lobes taking light from the picture)
+// with the strong ticks' converging rings and the converging beat spark, the wide hits' sparks and their rings, the crash
+// flash and the drop's swell, every flash in the picture's own colour.
 // The drawing has no options (2026-11-03: Cameron's look is the only one). See the .cpp for the order-sensitive update
 // order.
 //
@@ -51,6 +53,14 @@ struct Spark {
     float x = 0.0f, amount = 0.0f, sigma = 0.0f;
     bool glint = false;
 };
+
+// One tick or echo drawn as a collapsing Dirichlet kernel (wled_effects.DirHit): where, when it was heard (show time, rebased
+// with the show clock), its own rise filter (inflow, level: TICK_RISE_S into the frame's afterglow; level is the envelope)
+// and its converging ring's brightness (0: none).
+struct DirHit {
+    float at = 0.0f, born = 0.0f, inflow = 0.0f, level = 0.0f, ring = 0.0f;
+};
+constexpr int kDirHitsMax = prph::wled_effects::DIR_HITS_MAX;  // hits alive at once; a push past it overwrites the oldest
 
 // The springs the drawing runs on (wled_effects.ShowSprings). The amplitudes start at 0, the shadows and the colour unset
 // (they start where they first are).
@@ -131,6 +141,11 @@ struct EffectState {
     // the shadows are drawn (whole waves + a part, sprung toward shift_*); the rainbow's push not yet built up.
     ShowSprings springs;
     float tick_in[kMaxPixels] = {};
+    // The ticks and echoes alive as Dirichlet hits (wled_effects.EffectState.dir_hits): a ring buffer in birth order, the
+    // oldest at dir_head; a push when full overwrites it (the Python's del hits[0]).
+    DirHit dir_hits[kDirHitsMax];
+    int dir_head = 0;
+    int dir_count = 0;
     float surge_raw = 0.0f;
     bool have_drawn = false;
     int32_t drawn_whole = 0;
@@ -151,10 +166,12 @@ struct EffectState {
 #endif
     float x[kMaxPixels] = {};
     int x_n = 0;                      // the pixel count x was laid out for (0: not yet)
+    int dir_rot_n = 0;                // the pixel count the Dirichlet kernel's per-pixel rotation was set for (0: not yet)
+    float dir_rot_c = 1.0f, dir_rot_s = 0.0f;   // cos and sin of pi x (one pixel step) / DIR_W
     float glow_out[kMaxPixels] = {};  // the glow as drawn (the stored one is never clipped, and glints are not in it)
     float ring[kMaxPixels] = {};
-    float blur_a[kMaxPixels] = {};
-    float blur_b[kMaxPixels] = {};
+    float blur_a[kMaxPixels] = {};   // take_back's scratch; after it, apply_ticks' Dirichlet light ...
+    float blur_b[kMaxPixels] = {};   // ... and dark
 };
 
 // Builds the table render() reads its Gaussians from (513 floats of static DRAM, docs/RENDER_LUT_PLAN.md 2c). Call it once
@@ -165,8 +182,8 @@ void init_tables();
 void render(const Features& f, int n, EffectState& state, float* rgb);
 
 // Move the show clock the state holds back by `s` seconds (Core's show-time rebase): the last frame's time, the last hit's,
-// the freeze's start and every queued spark's due time. render() reads only differences of these with Features.t, so a
-// frame drawn after the rebase is the same.
+// the freeze's start, every queued spark's due time and every Dirichlet hit's birth. render() reads only differences of
+// these with Features.t, so a frame drawn after the rebase is the same.
 void rebase(EffectState& state, float s);
 
 // np.interp(linspace(0, 1, n_leds), linspace(0, 1, n_virtual), column) for the three columns of an n_virtual x 3 frame:

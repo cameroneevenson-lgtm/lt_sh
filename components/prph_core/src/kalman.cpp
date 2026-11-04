@@ -1,5 +1,6 @@
 // prph::KalmanClock -- see kalman.h. Reproduces tempo._LoopClock.step with KalmanClock's hooks (_reset, _reset_rate,
-// _offset, _advance, _correct, _update_outputs), LockMeter, and GrooveMeter.step / _add / _places, in the Python's order.
+// _offset, _advance, _correct, _slip, _update_outputs) and its step (the held EPDA window's close), its EPDA association
+// (_joint, _book, _close, _gate), LockMeter, and GrooveMeter.step / _add / _places, in the Python's order.
 #include "prph/kalman.h"
 
 #include <algorithm>
@@ -24,6 +25,19 @@ constexpr float kBiasMax = 0.95f;
 constexpr float kP11Start = 0.01f;           // KalmanClock: _p = [KF_P0, 0.0, 0.01]
 constexpr float kCatchOff = 1e-3f;           // GrooveMeter: _catch = 0 if _catch < 1e-3
 constexpr float kTwoPi = 6.28318530717958647692f;   // 2 math.pi
+constexpr float kSqrt2Pi = 2.5066283f;               // tempo._SQRT_2PI
+constexpr float kQFloor = 1e-9f;                     // KalmanClock._joint: max(q00, 1e-9), max(q11, 1e-9)
+// EPDA_DEFER_SIGMA ** 2, squared in double and rounded once (the Python's float64 square; the same float as 0.0256f)
+constexpr float kDeferP = static_cast<float>(static_cast<double>(EPDA_DEFER_SIGMA) * static_cast<double>(EPDA_DEFER_SIGMA));
+// The no-beat hypothesis' weight, EPDA_CLUTTER * (1 - EPDA_PD * EPDA_PG): constant
+constexpr float kEpdaW0 = EPDA_CLUTTER * (1.0f - EPDA_PD * EPDA_PG);
+// A held window closes once the model is EPDA_CLOSE beats past its beat: a sum of the frames' steps against an edge that an
+// exact onset grid (a synthetic train whose step divides 0.3) puts on a frame, where the float64 reference decides by its
+// own ulps of the float32 frame times (0.3 less 7e-8 on syn_sparse_opening at 25 Hz, plus 3.3e-7 on clk_shift at 50) and a
+// float32 tracker, whose BPM is an ulp or so off the Python's, cannot follow it. The parity references close kCloseEdge
+// later (esp_profile.F32_CLOSE_EDGE under f32_time_edges, as the effects' time edges): on an exact grid both then give the
+// exact answer (on the edge is not past it); 1e-4 beats is 0.05 ms at 120 BPM.
+constexpr float kCloseEdge = 1e-4f;
 
 // Python's float `x % m` (m > 0): the result takes the divisor's sign.
 inline float pymod(float x, float m) {
@@ -43,6 +57,21 @@ inline float wrap(float x) { return x - std::floor(x + kHalf); }
 inline int py_round(float x) { return static_cast<int>(std::nearbyint(x)); }
 
 inline float clampf(float x, float lo, float hi) { return std::fmin(hi, std::fmax(lo, x)); }
+
+// tempo._noise: the measurement variance (beats^2) of an onset of this capped strength.
+inline float noise(float strength) {
+    const float sd = KF_SIGMA_BEATS / std::fmax(strength, KF_STRENGTH_MIN);
+    return sd * sd;
+}
+
+// tempo._propagated: a covariance carried dt forward (k = the rate offset's relaxation over dt).
+inline void propagate(float& p00, float& p01, float& p11, float dt, float k) {
+    p11 *= k * k;
+    p01 *= k;
+    p00 = p00 + 2.0f * dt * p01 + dt * dt * p11 + KF_Q_PHASE * dt + KF_Q_RATE * (dt * dt * dt) / 3.0f;
+    p01 = p01 + dt * p11 + KF_Q_RATE * dt * dt / 2.0f;
+    p11 = p11 + KF_Q_RATE * dt;
+}
 
 // -- LockMeter
 void meter_decay(LockMeterState& m, float dt) {
@@ -102,6 +131,15 @@ void KalmanClock::step(const TempoClockIn& in, TempoClockOut& out) {
 
 // -- KalmanClock hooks
 
+void KalmanClock::drop_window() {
+    KalmanState& s = s_;
+    s.has_win = false;
+    s.win_n = 0;
+    s.win_r = s.win_p00 = s.win_p01 = s.win_p11 = s.win_moved = 0.0f;
+    s.n_cands = 0;
+    s.defer = false;
+}
+
 void KalmanClock::reset() {
     s_.r = 0.0f;
     s_.p00 = KF_P0;
@@ -109,55 +147,159 @@ void KalmanClock::reset() {
     s_.p11 = kP11Start;
     s_.acc = 0.0f;
     s_.rej = 0.0f;
+    drop_window();
 }
 
 void KalmanClock::reset_rate() {   // the phase variance stays
     s_.r = 0.0f;
     s_.p01 = 0.0f;
     s_.p11 = kP11Start;
+    drop_window();
 }
 
 void KalmanClock::advance(float dt) {
     KalmanState& s = s_;
     if (dt <= 0.0f) return;
     const float k = std::exp(-dt / KF_RATE_TAU_S);
+    if (s.has_win) {   // the window's prior is carried beside the state
+        s.win_moved += (s.r - s.win_r) * dt;
+        s.win_r *= k;
+        propagate(s.win_p00, s.win_p01, s.win_p11, dt, k);
+    }
     s.r *= k;
-    const float p00 = s.p00;
-    float p01 = s.p01, p11 = s.p11;
-    p11 *= k * k;
-    p01 *= k;
-    s.p00 = p00 + 2.0f * dt * p01 + dt * dt * p11 + KF_Q_PHASE * dt + KF_Q_RATE * (dt * dt * dt) / 3.0f;
-    s.p01 = p01 + dt * p11 + KF_Q_RATE * dt * dt / 2.0f;
-    s.p11 = p11 + KF_Q_RATE * dt;
+    propagate(s.p00, s.p01, s.p11, dt, k);
     const float d = std::exp(-dt / KF_REJECT_TAU_S);
     s.acc *= d;
     s.rej *= d;
 }
 
-float KalmanClock::correct(float err, float strength) {
+// _joint: the window's candidates associated jointly from the prior (r0, p) around beat n: the phase correction, the rate
+// offset, the covariance (the moment-matched mixture) and each candidate's probability of being the beat. The sums run in
+// the Python's order (each from 0, candidates in arrival order).
+KalmanClock::Joint KalmanClock::joint(float r0, float p00, float p01, float p11, int n) const {
+    const KalmanState& s = s_;
+    Joint j{};
+    float a[kEpdaMaxCands], b[kEpdaMaxCands], q0[kEpdaMaxCands], q1[kEpdaMaxCands], q2[kEpdaMaxCands];
+    const float fn = static_cast<float>(n);
+    float wsum = 0.0f;
+    for (int i = 0; i < s.n_cands; ++i) {
+        const float y = fn - s.cand_at[i];
+        const float sv = p00 + noise(s.cand_s[i]);
+        const float w = EPDA_PD * std::exp(-0.5f * y * y / sv) / (kSqrt2Pi * std::sqrt(sv))
+                        * std::exp(EPDA_KAPPA * (s.cand_raw[i] - EPDA_S_MID));
+        j.beta[i] = w;
+        wsum += w;
+        const float k0 = p00 / sv, k1 = p01 / sv;
+        a[i] = k0 * y;
+        b[i] = k1 * y;
+        q0[i] = p00 - k0 * p00;
+        q1[i] = p01 - k0 * p01;
+        q2[i] = p11 - k1 * p01;
+    }
+    const float tot = kEpdaW0 + wsum;
+    const float b0 = kEpdaW0 / tot;
+    for (int i = 0; i < s.n_cands; ++i) j.beta[i] = j.beta[i] / tot;
+    float d0 = 0.0f, d1 = 0.0f, m00 = 0.0f, m01 = 0.0f, m11 = 0.0f;
+    for (int i = 0; i < s.n_cands; ++i) {
+        d0 += j.beta[i] * a[i];
+        d1 += j.beta[i] * b[i];
+        m00 += j.beta[i] * (q0[i] + a[i] * a[i]);
+        m01 += j.beta[i] * (q1[i] + a[i] * b[i]);
+        m11 += j.beta[i] * (q2[i] + b[i] * b[i]);
+    }
+    const float q00 = b0 * p00 + m00 - d0 * d0;
+    const float q01 = b0 * p01 + m01 - d0 * d1;
+    const float q11 = b0 * p11 + m11 - d1 * d1;
+    const float cap = CLOCK_TRIM_MAX * s.bpm / kSecondsPerMinute;
+    j.d0 = d0;
+    j.r = std::fmin(cap, std::fmax(-cap, r0 + d1));
+    j.p00 = std::fmax(q00, kQFloor);
+    j.p01 = q01;
+    j.p11 = std::fmax(q11, kQFloor);
+    return j;
+}
+
+// _book: the reopen rule on soft weights: an onset counts as accepted by its association probability (gated out: none).
+void KalmanClock::book(float strength, bool gated_out, float beta) {
     KalmanState& s = s_;
-    const float p00 = s.p00, p01 = s.p01, p11 = s.p11;
-    const float sd = KF_SIGMA_BEATS / std::fmax(strength, KF_STRENGTH_MIN);
-    const float r = sd * sd;
-    const float sv = p00 + r;
-    const float y = -err;   // the onset is a beat: where the model says it is, minus where it is
-    if (y * y / sv > KF_GATE) {
+    if (gated_out) {
         s.rej += strength;
-        if (s.rej > KF_REJECT_MARGIN * s.acc + KF_REJECT_MARGIN) {
-            s.p00 = std::fmax(p00, KF_REOPEN_P);
-            s.p01 = 0.0f;
-            s.rej = 0.0f;
-        }
+    } else {
+        s.acc += strength * beta;
+        s.rej += strength * (1.0f - beta);
+    }
+    if (s.rej > KF_REJECT_MARGIN * s.acc + KF_REJECT_MARGIN) {
+        s.p00 = std::fmax(s.p00, KF_REOPEN_P);
+        s.p01 = 0.0f;
+        s.rej = 0.0f;
+        drop_window();
+    }
+}
+
+// _close: a held window's correction, its onsets weighed together from the state now; the window is dropped.
+float KalmanClock::close() {
+    KalmanState& s = s_;
+    if (!s.has_win || s.n_cands == 0) {
+        drop_window();
         return 0.0f;
     }
-    s.acc += strength;
-    const float k0 = p00 / sv, k1 = p01 / sv;
-    const float cap = CLOCK_TRIM_MAX * s.bpm / kSecondsPerMinute;
-    s.r = std::fmin(cap, std::fmax(-cap, s.r + k1 * y));
-    s.p00 = p00 - k0 * p00;
-    s.p01 = p01 - k0 * p01;
-    s.p11 = p11 - k1 * p01;
-    return k0 * y;
+    const Joint j = joint(s.r, s.p00, s.p01, s.p11, s.win_n);
+    const int nc = s.n_cands;
+    float cs[kEpdaMaxCands];
+    for (int i = 0; i < nc; ++i) cs[i] = s.cand_s[i];
+    drop_window();
+    s.r = j.r;
+    s.p00 = j.p00;
+    s.p01 = j.p01;
+    s.p11 = j.p11;
+    for (int i = 0; i < nc; ++i) book(cs[i], false, j.beta[i]);
+    return j.d0;
+}
+
+// _correct: the onset at `at` (onset_at, beats on the model's grid) joins the window of the beat nearest it on the window's
+// prior grid (a new window when that is another beat; a held one is closed first) and is a candidate when its innovation
+// passes EPDA_GATE (_gate); a window that does not wait re-associates all its candidates from its prior at once, replacing
+// its earlier correction. Returns the phase correction (beats).
+float KalmanClock::correct(float at, float strength, float raw) {
+    KalmanState& s = s_;
+    float moved = 0.0f;
+    float at_prior = at - s.win_moved;
+    if (!s.has_win || py_round(at_prior) != s.win_n) {
+        if (s.defer && s.has_win) {   // a held window still open: an onset of the next beat closes it
+            moved = close();
+            at += moved;
+        }
+        s.has_win = true;
+        s.win_n = py_round(at);
+        s.win_r = s.r;
+        s.win_p00 = s.p00;
+        s.win_p01 = s.p01;
+        s.win_p11 = s.p11;
+        s.win_moved = 0.0f;
+        s.n_cands = 0;
+        s.defer = s.win_p00 >= kDeferP;
+        at_prior = at;
+    }
+    const int n = s.win_n;
+    const float y = static_cast<float>(n) - at_prior;
+    if (y * y / (s.win_p00 + noise(strength)) > EPDA_GATE || s.n_cands == kEpdaMaxCands) {
+        book(strength, true, 0.0f);
+        return moved;
+    }
+    s.cand_at[s.n_cands] = at_prior;
+    s.cand_s[s.n_cands] = strength;
+    s.cand_raw[s.n_cands] = raw;
+    ++s.n_cands;
+    if (s.defer) return moved;
+    const Joint j = joint(s.win_r, s.win_p00, s.win_p01, s.win_p11, n);   // the whole window from its prior
+    const float delta = j.d0 - s.win_moved;
+    s.win_moved = j.d0;
+    s.r = j.r;
+    s.p00 = j.p00;
+    s.p01 = j.p01;
+    s.p11 = j.p11;
+    book(strength, false, j.beta[s.n_cands - 1]);
+    return moved + delta;
 }
 
 void KalmanClock::update_outputs() {
@@ -185,7 +327,8 @@ void KalmanClock::hear_accent(float at, float err, float strength) {
     }
     const bool off_beats = meter_n_eff(s.meter) >= LOCK_SLIP_N && meter_beat_r(s.meter) < -LOCK_SLIP_R;
     if (off_beats || (s.half >= CLOCK_FLIP_MIN && s.half > CLOCK_FLIP * s.on)) {
-        s.theta += kHalf;                       // _slip
+        s.theta += kHalf;                       // _slip (KalmanClock's drops the window)
+        drop_window();
         s.meter.z1r = -s.meter.z1r;             // LockMeter.slip
         s.meter.z1i = -s.meter.z1i;
         std::swap(s.on, s.half);
@@ -228,6 +371,8 @@ void KalmanClock::rebase() {
     const float k = kKalmanRebase * std::floor(s.theta / kKalmanRebase);
     s.theta -= k;
     s.shown -= k;
+    s.win_n -= static_cast<int>(k);   // the window's beat and its candidates are on the same grid
+    for (int i = 0; i < s.n_cands; ++i) s.cand_at[i] -= k;
 }
 
 void KalmanClock::clock_step(const TempoClockIn& in) {
@@ -283,7 +428,7 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
         s.err = err;
         const float strength = std::fmin(1.0f, in.onset_strength / CLOCK_STRENGTH_REF);
         meter_add(s.meter, err, strength);
-        const float moved = correct(err, strength);
+        const float moved = correct(at, strength, in.onset_strength);
         s.theta += moved;
         s.nudge += moved;
         hear_accent(at, err, in.onset_strength);
@@ -299,6 +444,13 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
     s.trim = std::fmin(CLOCK_TRIM_MAX, std::fmax(-CLOCK_TRIM_MAX, s.r / centre));
     update_outputs();
     s.phase = pymod(s.shown, 1.0f);
+    // KalmanClock.step: a held window closes EPDA_CLOSE beats past its beat (this frame's phase, lock, sigma and trim are
+    // the clock's before the close; its nudge and position after)
+    if (s.defer && s.has_win && s.theta - s.win_moved - static_cast<float>(s.win_n) > EPDA_CLOSE + kCloseEdge) {
+        const float moved = close();
+        s.theta += moved;   // the shown phase eases to it from the next frame
+        s.nudge += moved;
+    }
     rebase();
 }
 

@@ -162,6 +162,8 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   `show` (the config, `fps`, `us_analysis`, `us_draw` last/avg/max since the show started, `draw_late`,
   `draw_skipped`, `gate_open`, `gate_db`, `gate_opens`, `stack_free_min` per show task).
 
+**prph_core `1b1e4e1` (2026-11-03, builds clean, no device test yet):** ticks are Dirichlet kernels with converging rings and a beat spark (`Features.lock`, `kFeatureFieldCount` 26; `EffectState` +1.3 KB inside the heap-allocated `Buffers`), and the Kalman clock's measurement step is EPDA. Hybrid app 634,784 B, DRAM 165,528 used / 15,208 free, IRAM 18,369 free.
+
 **Last good (2026-11-01, lines as lights): `dist/lt_sh_d3e3800bde_hybrid.bin`** (638,096 B, prph_core `e7cb0a3`: no bass walk/melody sway, Features walk/walk_weight/melody/melody_pin and onset/loud/kick gone, `kStageCount` one smaller; IRAM 19,013 B free), flashed over `/ota`, valid, `render_check` ok (max |diff| 5.61e-5; the 28-tick loud draw 3.4 ms), `fft_check` ok, heap 30.0 K free / 28.8 K minimum at boot. Lit run at 150 fps, room sound, 5 minutes, one `/status` a minute: 150-151 drawn/s, draw 2.7 ms avg / 6.7 max, late 104 of 47,403, 9 skipped (all in minutes 2-5), analysis 9.7-9.9 / 23.7 then 57.4 ms max (one spike, was 8.2-9.2 / 16.0), heap 24.7 K free / 18.8 K minimum, no reset. `hybrid.show.events` lost `loud` (Features.loud is gone and nothing else carries it). Left dark, `idle_show` 0; NVS unchanged. The image it replaced: `dist/lt_sh_07f3cb6b0e_hybrid.bin`.
 
 Before that, last good (2026-10-30, the rule fold): `dist/lt_sh_07f3cb6b0e_hybrid.bin` (645,136 B, prph_core `87af27e`: one

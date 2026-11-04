@@ -15,6 +15,10 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   header says how to call it), `buffers.h`, `config.h`, `features.h` (POD mirror of `wled_types.Features`), one header
   per ported module (analyzer, onset, tempo, kalman, mood, ticks, timbre, harmony, crash_contrast, pitch, wide_hits,
   effects, inertia, interpolator, output), `fft.h` (own radix-2 real FFT, 512, 1024 and 2048).
+  `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
+  against "none is the beat", fixed at 8 candidates a window); `effects` draws the ticks and echoes as collapsing
+  Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
+  per pixel), with the strong ticks' converging rings and the beat spark scaled by `Features.lock`.
 - `src/`: library sources plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into
@@ -22,8 +26,9 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 
 ## The look
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat
-clock (the only clock) and the groove, the rainbow, the music's colours, the melody glow, the interlaced and sprung
-drawing, coloured and clear hits, the wide hits, and the locked dither in the output stage. `Config` keeps only the
+clock (the only clock, EPDA association) and the groove, the rainbow, the music's colours, the melody glow, the interlaced
+and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, converging rings, the beat spark), the
+wide hits, and the locked dither in the output stage. `Config` keeps only the
 installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the timbre bands, the
 silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
 picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 0 (its static DRAM is full), every parity run with 1.
@@ -44,7 +49,9 @@ link cannot write it), so build with `cmake --build prph_core/build -- -k 0`, ru
     python tools/parity_compare.py py.jsonl cpp.jsonl
 
 `--round-f32` rounds what the device holds as float32 at the module boundaries (the tracker's inputs, the show times,
-the Features drawn, the float frame), as each module's own reference is fed; the classes are unchanged. Tolerances and
+the Features drawn, the float frame), as each module's own reference is fed; the classes are unchanged, and the
+frame edges a float32 device cannot decide as float64 does are moved a hair, on both sides (`f32_time_edges`: the
+effects' time edges; `f32_clock_edges`: the EPDA window's close, `kCloseEdge`). Tolerances and
 the dither rule (the frames are always dithered) are in `parity_compare.py`. `build_core.py` runs every vector at 50 Hz
 analysis and 50, 100, 150 and 200 fps, at brightness 0.35 at 100 fps (`default+dim`), with the mic curve at 100 fps
 (reported only), and once against the float64 reference (reported only).

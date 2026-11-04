@@ -11,7 +11,8 @@
 //   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the beat ring (in the chase's own hue,
 //      hit_colours), the saturation scale and the brightness ceiling by the energy
 //   6. apply_melody_glow (the glow, its ring taken back from beside it, then its light painted over the picture), then
-//      apply_ticks (crash flash, then tick_glow, then the ring); both share take_back
+//      apply_ticks (update_hit_tau, the crash flash, tick_glow (the wide hits' sparks), step_dir_hits, the sparks' ring,
+//      dir_light's dark lobes, then the brightest light); the two share take_back
 //   7. drop_accent (the swell, sprung), _final (a pixel over full scaled down whole) and the clip.
 //
 // The drawing has no options (2026-11-03): it always runs on springs (inertia.h): the beat ring, crash, drop lift and
@@ -519,36 +520,192 @@ inline void put_hit(float& inflow, float v, const float* glow, int i, float gain
     if (v > inflow) inflow = v;
 }
 
-// Each tick's (drawn where tick_focus puts it) and echo's Gaussian into the rise buffer, with `gain` on top of its own
-// amount, topped up over `glow` (put_hit).
-void add_hits(const Features& f, int n, float m, float gain, const float* x, const float* glow, float* inflow) {
-    constexpr float sigma = W::TICK_SIGMA;
-    const float inv_sigma = 1.0f / sigma;
+// The rise gain that makes every hit peak as high at any afterglow tau (tick_glow's and step_dir_hits').
+inline float rise_gain(float tau) {
+    return (tau == W::TICK_TAU_S) ? W::TICK_RISE_GAIN : 1.0f / inertia::peak_gain(W::TICK_RISE_S, tau);
+}
+
+// -- Dirichlet ticks ---------------------------------------------------------------------------------------------------
+//
+// wled_effects.step_dir_hits / dir_light / dirichlet_kernel. A hit's age edges (dropped DIR_LIFE_S after its birth, its
+// ring landing RING_S after it) fall on draws at every rate; kTimeEdgeS on both, as the float32 reference
+// (esp_profile.f32_time_edges sets DIR_EDGE_EPS_S to it). The kernel runs without libm or a divide per pixel: cos u across
+// the pixels by rotation (u steps by pi dx / DIR_W, a constant cached on n), from the pixel nearest the hit both ways (the
+// kernel is sharpest there, so the rotation's drift is least where it matters); cos(j u) by the Chebyshev recurrence;
+// 1 / (2m + 1) from a table. One sin and one cos per hit per frame.
+
+constexpr float kDirLifeEdge = W::DIR_LIFE_S - kTimeEdgeS;   // a hit at least this old is dropped
+constexpr float kRingEdge = W::RING_S + kTimeEdgeS;          // a ring is drawn until this age
+constexpr float kPiOverDirW = kPi / W::DIR_W;
+constexpr float kInvCollapse = 1.0f / W::DIR_COLLAPSE_S;
+constexpr float kInvRingS = 1.0f / W::RING_S;
+constexpr float kInvBeatLead = 1.0f / W::BEAT_LEAD;
+constexpr int kDirTerms = W::DIR_N + 1;                      // S_m up to m = DIR_N + 1 (the blend's upper kernel)
+struct InvOdd {
+    float v[kDirTerms + 1];
+    constexpr InvOdd() : v{} {
+        for (int m = 0; m <= kDirTerms; ++m) v[m] = 1.0f / static_cast<float>(2 * m + 1);
+    }
+};
+constexpr InvOdd kInvOdd{};                                  // 1 / (2m + 1)
+
+inline DirHit& dir_hit(EffectState& s, int k) { return s.dir_hits[(s.dir_head + k) % kDirHitsMax]; }
+
+// wled_effects._push_hit: a new hit at the end; past DIR_HITS_MAX the oldest is overwritten.
+void push_hit(EffectState& s, float at, float born, float inflow, float ring) {
+    if (s.dir_count < kDirHitsMax) {
+        s.dir_hits[(s.dir_head + s.dir_count) % kDirHitsMax] = DirHit{at, born, inflow, 0.0f, ring};
+        ++s.dir_count;
+    } else {
+        s.dir_hits[s.dir_head] = DirHit{at, born, inflow, 0.0f, ring};
+        s.dir_head = (s.dir_head + 1) % kDirHitsMax;
+    }
+}
+
+// The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those
+// DIR_LIFE_S old dropped (born in order, so they are the oldest: a prefix), then this frame's born at f.t: a tick at its
+// tick_focus place with TICK_FLOOR + its strength, dimmed by the calm favour, ringing when RING_STRONG; an echo at its own
+// strength. A hit is born with its impulse in its inflow (level 0), so it shows from the next frame.
+void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
+    const float tau = s.hit_tau;
+    if (s.dir_count > 0 && dt > 0.0f) {
+        const inertia::RiseDecay rd = inertia::rise_decay_coeffs(dt, W::TICK_RISE_S, tau);
+        for (int k = 0; k < s.dir_count; ++k) {
+            DirHit& h = dir_hit(s, k);
+            inertia::rise_decay(h.inflow, h.level, rd);
+        }
+    }
+    while (s.dir_count > 0 && !(f.t - s.dir_hits[s.dir_head].born < kDirLifeEdge)) {
+        s.dir_head = (s.dir_head + 1) % kDirHitsMax;
+        --s.dir_count;
+    }
     const int nt = (f.n_ticks < kMaxTicks) ? f.n_ticks : kMaxTicks;
+    const int ne = (f.n_echoes < kMaxEchoes) ? f.n_echoes : kMaxEchoes;
+    if (nt == 0 && ne == 0) return;
+    const float gain = rise_gain(tau);
+    const float dim = 1.0f - W::TICK_CALM_FAVOUR * m;
     float drawn[kMaxTicks];
     tick_focus(f, nt, drawn);
     for (int k = 0; k < nt; ++k) {
-        const float amount = W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * clip01(f.ticks[k][1]);
-        const float g = gain * amount * (1.0f - W::TICK_CALM_FAVOUR * m);
-        int lo, hi;
-        hit_span(drawn[k], sigma, n, lo, hi);
-        for (int i = lo; i < hi; ++i) {
-            const float d = (x[i] - drawn[k]) * inv_sigma;
-            if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22: nothing to add
-            put_hit(inflow[i], g * gauss(d * d), glow, i, gain);
+        const float strength = f.ticks[k][1];
+        const float su = clip01(strength);
+        const float ring = (strength >= W::RING_STRONG) ? W::RING_LEVEL * su * dim : 0.0f;
+        push_hit(s, drawn[k], f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * su) * dim, ring);
+    }
+    for (int k = 0; k < ne; ++k) push_hit(s, f.echoes[k][0], f.t, gain * f.echoes[k][1], 0.0f);
+}
+
+// One pixel of a hit's kernel: level x the Hann-windowed Dirichlet kernel at cos u = c1, N = lo + fr (fr 0: lo's alone).
+inline float dir_value(float c1, int lo, float fr, float level) {
+    float c_prev = 1.0f, c = c1;
+    float sum = 1.0f + 2.0f * c1;  // S_1
+    float s_lo = sum, s_hi = 0.0f;
+    const int top = (fr > 0.0f) ? lo + 1 : lo;
+    for (int j = 2; j <= top; ++j) {
+        const float c_next = 2.0f * c1 * c - c_prev;
+        c_prev = c;
+        c = c_next;
+        sum += 2.0f * c;
+        if (j == lo) s_lo = sum;
+    }
+    if (top > lo) s_hi = sum;
+    const float k = (fr > 0.0f) ? (1.0f - fr) * (s_lo * kInvOdd.v[lo]) + fr * (s_hi * kInvOdd.v[lo + 1])
+                                : s_lo * kInvOdd.v[lo];
+    return 0.5f * (1.0f + c1) * k * level;
+}
+
+// A Gaussian of `sigma` at `c`, `bright` at its peak, max-combined into out (the rings and the beat spark).
+void max_gauss(float c, float sigma, float bright, const float* x, int n, float* out) {
+    const float inv_sigma = 1.0f / sigma;
+    int lo, hi;
+    hit_span(c, sigma, n, lo, hi);
+    for (int i = lo; i < hi; ++i) {
+        const float d = (x[i] - c) * inv_sigma;
+        if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22
+        const float v = bright * gauss(d * d);
+        out[i] = npmax(out[i], v);
+    }
+}
+
+// wled_effects.dir_light: light (>= 0) and dark (<= 0) per pixel at show time f.t: the live hits' kernels (each its
+// envelope x the kernel at its age's N; the positive lobes' brightest, the negative lobes' deepest), the strong ticks'
+// converging rings and the beat spark max-combined into the light. Returns whether any pixel is dark.
+bool dir_light(const Features& f, int n, EffectState& s, float* light, float* dark) {
+    const float* x = s.x;
+    for (int i = 0; i < n; ++i) light[i] = dark[i] = 0.0f;
+    bool any_dark = false;
+    if (s.dir_count > 0 && n > 1 && s.dir_rot_n != n) {   // the rotation by one pixel step
+        const double step = 3.14159265358979323846 / (static_cast<double>(n - 1) * static_cast<double>(W::DIR_W));
+        s.dir_rot_c = static_cast<float>(std::cos(step));
+        s.dir_rot_s = static_cast<float>(std::sin(step));
+        s.dir_rot_n = n;
+    }
+    for (int k = 0; k < s.dir_count; ++k) {
+        const DirHit& h = dir_hit(s, k);
+        const float age = f.t - h.born;
+        if (h.level != 0.0f && std::isfinite(h.at)) {   // level 0 (born this frame): the kernel adds nothing
+            const float a = npclip(age * kInvCollapse, 0.0f, 1.0f);
+            const float size = pymax(1.0f, 1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * a * a * (3.0f - 2.0f * a));
+            const float fl = fast_floor(size);
+            int lo = static_cast<int>(fl);
+            float fr = size - fl;
+            if (lo >= kDirTerms) {   // N never passes DIR_N; kept inside the table regardless
+                lo = kDirTerms - 1;
+                fr = 0.0f;
+            }
+            // the pixels with |x - at| < DIR_W (|u| < pi): a fifth of the strip
+            int i0 = 0, i1 = n;
+            if (n > 1) {
+                const float last = static_cast<float>(n - 1);
+                i0 = static_cast<int>(fast_floor(npclip((h.at - W::DIR_W) * last, -2.0f, last + 2.0f))) - 1;
+                i1 = -static_cast<int>(fast_floor(-npclip((h.at + W::DIR_W) * last, -2.0f, last + 2.0f))) + 2;
+                if (i0 < 0) i0 = 0;
+                if (i1 > n) i1 = n;
+            }
+            while (i0 < i1 && !(std::fabs(x[i0] - h.at) < W::DIR_W)) ++i0;
+            while (i1 > i0 && !(std::fabs(x[i1 - 1] - h.at) < W::DIR_W)) --i1;
+            if (i0 < i1) {
+                int ic = (n > 1) ? static_cast<int>(fast_floor(h.at * static_cast<float>(n - 1) + 0.5f)) : 0;
+                ic = (ic < i0) ? i0 : ((ic > i1 - 1) ? i1 - 1 : ic);
+                const float uc = kPiOverDirW * (x[ic] - h.at);
+                const float c0 = std::cos(uc), s0 = std::sin(uc);
+                const float rc = s.dir_rot_c, rs = s.dir_rot_s;
+                float c = c0, sn = s0;
+                for (int i = ic; i < i1; ++i) {   // outward toward the treble end
+                    const float v = dir_value(c, lo, fr, h.level);
+                    light[i] = pymax(light[i], pymax(v, 0.0f));
+                    dark[i] = pymin(dark[i], pymin(v, 0.0f));
+                    const float cn = c * rc - sn * rs;
+                    sn = sn * rc + c * rs;
+                    c = cn;
+                }
+                c = c0;
+                sn = s0;
+                for (int i = ic - 1; i >= i0; --i) {   // and toward the bass end
+                    const float cn = c * rc + sn * rs;
+                    sn = sn * rc - c * rs;
+                    c = cn;
+                    const float v = dir_value(c, lo, fr, h.level);
+                    light[i] = pymax(light[i], pymax(v, 0.0f));
+                    dark[i] = pymin(dark[i], pymin(v, 0.0f));
+                }
+            }
+        }
+        if (h.ring > 0.0f && age <= kRingEdge) {   // the strong tick's two sparks converging onto it
+            const float p = pymin(1.0f, pymax(0.0f, age * kInvRingS));
+            const float r = W::RING_FROM * (1.0f - p);
+            const float bright = h.ring * (W::RING_START + (1.0f - W::RING_START) * p);
+            max_gauss(h.at - r, W::TICK_SIGMA, bright, x, n, light);
+            max_gauss(h.at + r, W::TICK_SIGMA, bright, x, n, light);
         }
     }
-    const int ne = (f.n_echoes < kMaxEchoes) ? f.n_echoes : kMaxEchoes;
-    for (int k = 0; k < ne; ++k) {
-        const float echo_x = f.echoes[k][0], strength = f.echoes[k][1];
-        int lo, hi;
-        hit_span(echo_x, sigma, n, lo, hi);
-        for (int i = lo; i < hi; ++i) {
-            const float d = (x[i] - echo_x) * inv_sigma;
-            if (d * d > 100.0f) continue;
-            put_hit(inflow[i], gain * strength * gauss(d * d), glow, i, gain);
-        }
+    for (int i = 0; i < n; ++i) any_dark = any_dark || (dark[i] != 0.0f);
+    if (f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN) {   // the shadows ride the beat: its spark comes in
+        const float lead = (clip01(f.phase) - (1.0f - W::BEAT_LEAD)) * kInvBeatLead;
+        const float bright = W::BEAT_LEVEL * lead * clip01(f.lock);
+        if (lead > 0.0f && bright > 0.0f) max_gauss(W::BEAT_FROM * (1.0f - lead), 2.0f * W::TICK_SIGMA, bright, x, n, light);
     }
+    return any_dark;
 }
 
 // The afterglow for this frame (s.hit_tau): DENSE_TAU_SHARE of the eased gap between frames carrying a hit (a tick, an
@@ -563,10 +720,11 @@ void update_hit_tau(const Features& f, EffectState& s) {
     s.hit_tau = pymin(W::TICK_TAU_S, pymax(W::DENSE_TAU_MIN, W::DENSE_TAU_SHARE * gap));
 }
 
-// Per pixel 0..1: each hit is an impulse into the rise buffer (tick_in), which drains into the glow over TICK_RISE_S while
-// the glow fades over the frame's afterglow (hit_tau), so a hit grows to its height ~24 ms on (TICK_RISE_GAIN) rather than
-// popping on. A glint is drawn for this frame only and never stored. The state is never clipped; the copy drawn is.
-// Returns the glow as drawn.
+// Per pixel 0..1: each wide hit's spark is an impulse into the rise buffer (tick_in), which drains into the glow over
+// TICK_RISE_S while the glow fades over the frame's afterglow (hit_tau, which apply_ticks sets first), so a hit grows to its
+// height ~24 ms on (TICK_RISE_GAIN) rather than popping on. A glint is drawn for this frame only and never stored. The
+// state is never clipped; the copy drawn is. Returns the glow as drawn. The ticks and echoes are not drawn here (the show
+// hands the Python's tick_glow none since 2026-11-03): they are Dirichlet hits (step_dir_hits, dir_light).
 const float* tick_glow(const Features& f, int n, float m, float dt, EffectState& s) {
     float* glow = s.tick_glow;
     const float* x = s.x;
@@ -574,17 +732,14 @@ const float* tick_glow(const Features& f, int n, float m, float dt, EffectState&
         for (int i = 0; i < kMaxPixels; ++i) glow[i] = s.tick_in[i] = 0.0f;
         s.tick_n = n;
     }
-    update_hit_tau(f, s);
     const inertia::RiseDecay rd = inertia::rise_decay_coeffs(dt, W::TICK_RISE_S, s.hit_tau);
-    // every hit peaks as high at any tau
-    const float gain = (s.hit_tau == W::TICK_TAU_S) ? W::TICK_RISE_GAIN : 1.0f / inertia::peak_gain(W::TICK_RISE_S, s.hit_tau);
+    const float gain = rise_gain(s.hit_tau);   // every hit peaks as high at any tau
     float* inflow = s.tick_in;
     for (int i = 0; i < n; ++i) {
         inertia::rise_decay(inflow[i], glow[i], rd);
         if (glow[i] < kGlowFlush) glow[i] = 0.0f;
         if (inflow[i] < kGlowFlush) inflow[i] = 0.0f;
     }
-    add_hits(f, n, m, gain, x, glow, inflow);
     float* out = s.glow_out;
     for (int i = 0; i < n; ++i) out[i] = glow[i];
     if (f.wide > 0.0f || s.pending_n > 0) {  // nothing below runs without a wide hit
@@ -651,10 +806,15 @@ void take_back(float* rgb, const float* glow, int n, float added, const float* s
 // The blur kernels' pixel step (x is i / (n - 1)): max(|x[1] - x[0]|, 1e-9), 1 for one pixel.
 inline float pixel_step(const float* x, int n) { return pymax((n > 1) ? std::fabs(x[1] - x[0]) : 1.0f, 1e-9f); }
 
-// Add the ticks' glow, and take the same light back from the picture in a soft ring around them; a ringing crash cymbal
-// flashes the treble end. Every flash is in the picture's colour where it lands (hit_tint).
+// Draw the hits: a ringing crash cymbal flashes the treble end; the wide hits' sparks and glints take their light back from
+// the picture in a soft ring around them; the ticks' and echoes' Dirichlet kernels darken it under their negative lobes; then
+// the brightest of the sparks, the kernels' positive lobes, the strong ticks' rings and the beat spark is added. Every flash
+// is in the picture's colour where it lands (hit_tint). The frame's afterglow (update_hit_tau) is set first, from every hit
+// this frame carries. dir_light runs after take_back (the Python's runs before it: it reads only the hits, which take_back
+// does not touch), so its light and dark can use take_back's scratch, blur_a and blur_b.
 void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s) {
     const float* x = s.x;
+    update_hit_tau(f, s);
     // the crash springs toward its level: it swells in and rings out
     const float c = clip01(s.springs.crash.follow((f.crash > 0.0f) ? clip01(f.crash) : 0.0f, dt));
     float tint[3];
@@ -668,26 +828,39 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
             }
         }
     }
+    // the wide hits' sparks and glints, with the ring that takes their light back; the ticks and echoes are Dirichlet hits
     const float* glow = tick_glow(f, n, m, dt, s);
+    step_dir_hits(f, m, dt, s);
     bool any = false;
     for (int i = 0; i < n; ++i) any = any || (glow[i] != 0.0f);
-    if (!any) return;
-    if (s.kernel_n != n) {  // the kernels depend on the pixel step, that is on n alone, so they are cached on it
-        const float denom = pixel_step(x, n);
-        make_kernel(W::TICK_SURROUND_SIGMA / denom, s.kernel_r[0], s.kernel[0]);
-        make_kernel(W::TICK_CORE_SIGMA / denom, s.kernel_r[1], s.kernel[1]);
-        s.kernel_n = n;
+    if (any) {
+        if (s.kernel_n != n) {  // the kernels depend on the pixel step, that is on n alone, so they are cached on it
+            const float denom = pixel_step(x, n);
+            make_kernel(W::TICK_SURROUND_SIGMA / denom, s.kernel_r[0], s.kernel[0]);
+            make_kernel(W::TICK_CORE_SIGMA / denom, s.kernel_r[1], s.kernel[1]);
+            s.kernel_n = n;
+        }
+        float added = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            hit_tint(s, i, tint);
+            const float g = W::CLEAR_TICK_GAIN * glow[i];
+            added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) * kThird;
+        }
+        take_back(rgb, glow, n, added, s.kernel[0], s.kernel_r[0], s.kernel[1], s.kernel_r[1], s);
     }
-    float added = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        hit_tint(s, i, tint);
-        const float g = W::CLEAR_TICK_GAIN * glow[i];
-        added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) * kThird;
+    float* light = s.blur_a;   // take_back is done with its scratch
+    float* dark = s.blur_b;
+    if (dir_light(f, n, s, light, dark)) {   // the negative lobes take light from the picture
+        for (int i = 0; i < n; ++i) {
+            const float keep = npclip(1.0f + W::DIR_DARK * dark[i], 0.0f, 1.0f);
+            for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep;
+        }
     }
-    take_back(rgb, glow, n, added, s.kernel[0], s.kernel_r[0], s.kernel[1], s.kernel_r[1], s);
     for (int i = 0; i < n; ++i) {
+        const float lit = npmax(glow[i], npmin(light[i], 1.0f));   // the brighter, never the sum
+        if (lit == 0.0f) continue;   // adds nothing (the Python adds 0 x tint, or nothing when no pixel is lit)
         hit_tint(s, i, tint);
-        const float g = W::CLEAR_TICK_GAIN * glow[i];
+        const float g = W::CLEAR_TICK_GAIN * lit;
         for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] + g * tint[ch];
     }
 }
@@ -1013,6 +1186,7 @@ void rebase(EffectState& s, float shift) {
     s.hit_last_t -= shift;
     s.freeze_from -= shift;
     for (int i = 0; i < s.pending_n; ++i) s.pending[i].t_due -= static_cast<double>(shift);
+    for (int k = 0; k < s.dir_count; ++k) dir_hit(s, k).born -= shift;
 }
 
 void upsample(const float* rgb, int n_virtual, int n_leds, float* out) {

@@ -10,6 +10,10 @@
 // clock: reset both together, as the Python builds both in TempoTracker.__init__). Per frame tr.step(...), then
 // tr.phase()/lock()/nudge()/sigma()/trim(), clock.n_groove()/groove() for Features.groove, clock.state().events.
 //
+// Measurement step: hybrid EPDA (tempo.KalmanClock since 2026-11-03): the onsets of one beat's window are weighed jointly
+// against "none is the beat"; a window opened locked corrects at once on each onset, one opened unlocked is held and closed
+// EPDA_CLOSE beats past its beat (clock_step). The window's beat number is rebased with theta.
+//
 // State: KalmanState, fixed size, no allocation; step() calls no allocator. LockMeter.sigma is not ported: KalmanClock's
 // sigma is its own sqrt(p00) (no clock the show runs reads the meter's).
 //
@@ -37,6 +41,7 @@ constexpr int kGrooveN = tempo::GROOVE_BEATS * tempo::GROOVE_BINS;          // 4
 constexpr int kGrooveMaxPlaces = tempo::GROOVE_BEATS + tempo::GROOVE_MAX;    // plain beats + peaks: Features' kMaxGroove
 constexpr float kKalmanRebase = 2.0f * static_cast<float>(tempo::GROOVE_BEATS);   // beats: keeps parity and the bar
 constexpr float kKalmanRebaseAt = 2.0f * kKalmanRebase;                          // rebase once |theta| reaches this
+constexpr int kEpdaMaxCands = 8;     // candidates one EPDA window holds (KalmanState)
 
 // What moved the grid this frame, in order (Python _LoopClock.events). At most two a frame: one of start/up/down, then
 // a slip (the slip is heard after the correction, once a frame).
@@ -72,6 +77,18 @@ struct KalmanState {
     float r;                          // rate offset, cycles/s
     float p00, p01, p11;              // covariance
     float acc, rej;                   // accepted / rejected onset weight, fading
+
+    // KalmanClock's EPDA window (Python _win_n is not None, _win_r, _win_p, _win_moved, _defer, _cands): the beat the open
+    // window is around (rebased with theta), its prior propagated beside the state, how far the model has moved off that
+    // prior, whether it waits for its close, and its candidates (at on the prior grid, capped strength, raw strength).
+    // Python's list has no bound; past kEpdaMaxCands (more onsets in one beat's window than thirty-second notes give) a
+    // candidate is booked as gated out.
+    bool has_win;
+    int win_n;
+    float win_r, win_p00, win_p01, win_p11, win_moved;
+    bool defer;
+    int n_cands;
+    float cand_at[kEpdaMaxCands], cand_s[kEpdaMaxCands], cand_raw[kEpdaMaxCands];
 
     // GrooveMeter
     float gh[kGrooveN];               // remembered strength at each place in the bar
@@ -120,7 +137,15 @@ private:
     void reset();
     void reset_rate();
     void advance(float dt);
-    float correct(float err, float strength);
+    float correct(float at, float strength, float raw);
+    void drop_window();
+    struct Joint {
+        float d0, r, p00, p01, p11;
+        float beta[kEpdaMaxCands];
+    };
+    Joint joint(float r0, float p00, float p01, float p11, int n) const;
+    void book(float strength, bool gated_out, float beta);
+    float close();
     void update_outputs();
     void groove_places(float bar_s, float now);
     void rebase();

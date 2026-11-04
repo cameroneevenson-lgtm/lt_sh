@@ -121,6 +121,7 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "melody_bend", x.melody_bend);
     put_f(f, "wide", x.wide);
     put_rows(f, "wide_at", &x.wide_at[0][0], x.n_wide_at, 2);
+    put_f(f, "lock", x.lock);
     // the extras (esp_profile.EXTRAS)
     put_f(f, "flux", p.flux);
     put_f(f, "rise", p.rise);

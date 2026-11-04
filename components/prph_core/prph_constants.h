@@ -37,7 +37,7 @@ constexpr float SILENT_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log
 constexpr float BASS_AVG_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log(1.0 - 0.1)
 }  // namespace prph::light_show
 
-// ---- tempo (prph_strk/tempo.py): 171 constants
+// ---- tempo (prph_strk/tempo.py): 178 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -161,11 +161,18 @@ constexpr float KF_STRENGTH_MIN = 0.15f;
 constexpr float KF_Q_PHASE = 4e-06f;  // = 0.002 ** 2
 constexpr float KF_Q_RATE = 0.0004f;  // = 0.02 ** 2
 constexpr float KF_RATE_TAU_S = 20.0f;
-constexpr float KF_GATE = 6.0f;
 constexpr float KF_P0 = 0.0841f;  // = 0.29 ** 2
 constexpr float KF_REOPEN_P = 0.06f;
 constexpr float KF_REJECT_TAU_S = 3.0f;
 constexpr float KF_REJECT_MARGIN = 2.0f;
+constexpr float EPDA_GATE = 9.0f;
+constexpr float EPDA_PG = 0.9973f;
+constexpr float EPDA_PD = 0.85f;
+constexpr float EPDA_CLUTTER = 2.0f;
+constexpr float EPDA_KAPPA = 3.0f;
+constexpr float EPDA_S_MID = 0.5f;
+constexpr float EPDA_DEFER_SIGMA = 0.16f;
+constexpr float EPDA_CLOSE = 0.3f;
 constexpr float KF_SIGMA_LOCKED = 0.06f;
 constexpr float KF_SIGMA_OPEN = 0.2f;
 constexpr float LOCK_TAU_S = 5.0f;
@@ -414,7 +421,7 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 113 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 128 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -522,6 +529,21 @@ constexpr float DENSE_TAU_SHARE = 0.8f;
 constexpr float DENSE_TAU_MIN = 0.05f;
 constexpr float DENSE_GAP_EASE = 0.25f;
 constexpr float CLEAR_TICK_GAIN = 1.0f;
+constexpr float DIR_W = 0.1f;
+constexpr int DIR_N = 8;
+constexpr float DIR_COLLAPSE_S = 0.08f;
+constexpr float DIR_DARK = 1.5f;
+constexpr float DIR_LIFE_S = 0.6f;
+constexpr int DIR_HITS_MAX = 64;
+constexpr float DIR_EDGE_EPS_S = 1e-06f;
+constexpr float RING_STRONG = 0.8f;
+constexpr float RING_FROM = 0.09f;
+constexpr float RING_S = 0.04f;
+constexpr float RING_LEVEL = 0.6f;
+constexpr float RING_START = 0.4f;
+constexpr float BEAT_LEAD = 0.25f;
+constexpr float BEAT_FROM = 0.3f;
+constexpr float BEAT_LEVEL = 0.5f;
 constexpr float MAX_DT_S = 0.25f;
 constexpr int TUNED_FPS = 50;
 constexpr float TICK_RISE_S = 0.01f;
