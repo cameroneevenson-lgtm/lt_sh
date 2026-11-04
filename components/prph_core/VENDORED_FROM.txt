@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: 2f8065338ffab55051c276812a801dcd01cb71af
-date:   2026-11-04T15:18:15-05:00
+commit: bc31ccbbebd9062e1d26bc0c4633560735ab3ef8
+date:   2026-11-04T16:03:14-05:00
 source: C:\Tools\prph_strk
 
 sha256  file
@@ -27,7 +27,7 @@ c5776cef07ebef66c3ed2096c76324dbb74d1b4cd7f883789d18fdb630267850  include/prph/t
 4e485e23c0b073f1d59f929b350040a2bd3db2c180602e9628797d27cd8013c8  include/prph/ticks.h
 f53d8ae5f5d3959476898cc0009c03a03cd339f6a2a6356be52cbfa9028d1877  include/prph/timbre.h
 0109ba5d971eec2856effa83c2ff1e9499e3e8f2368e4eda68dfc329f20109a7  include/prph/wide_hits.h
-279bcba73ce1d77a242ee76c261b49a068860113d3f443ae0293057cc3aa2b58  prph_constants.h
+498c534ee71f091ac3de9da02ce77a023e7e835318c583f205af0b7501379221  prph_constants.h
 8647d22824fb0a40df75579dfa77fe2fbefc2a115ef5973a659455d32d1d0c78  prph_mic_curve.h
 d8ab4f60435c743077767bf82c265ee5e92d3a832ea40dd65cb0c6dfa691a042  src/analyzer.cpp
 843030ad24078ced559315ff4b03848ffb4c98e269cc15f1662efee1de890916  src/core.cpp
