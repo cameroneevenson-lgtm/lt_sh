@@ -37,18 +37,14 @@ bool run() {
         return false;
     }
     Scratch& s = *::new (mem) Scratch();
-    s.state.draw_fps = kDrawFps;  // as Core::restart configures it for the device's show (inertia on)
-    s.state.inertia = true;
-    s.state.interlace = true;
-    s.state.colour_hits = true;  // the device's default look (NVS chits / clhits default on); spark_width stays 1.0
-    s.state.clear_hits = true;
+    s.state.draw_fps = kDrawFps;  // as Core::restart configures it for the device's show
     prph::effects::init_tables();  // Core::init builds it too; the same values
     prph::Features f;
     int64_t sum = 0;
     for (int k = 0; k < kFrames; ++k) {
         loud_features(k, f);
         const int64_t t0 = esp_timer_get_time();
-        prph::effects::render(f, kPixels, false, s.state, s.rgb);
+        prph::effects::render(f, kPixels, s.state, s.rgb);
         const int64_t dt = esp_timer_get_time() - t0;
         sum += dt;
         if (k == kFrames - 1) g_us_loud = static_cast<uint32_t>(dt);

@@ -2,7 +2,7 @@
 //
 // The module-level UPPER_CASE constants of the carried prph_strk modules, one namespace per module
 // (prph::<module>), the C++ name equal to the Python name. Values are the library defaults as written in
-// the Python (e.g. tempo::GROOVE is False there; the show passes its options in), evaluated from the source
+// the Python (e.g. tempo::TEMPO_PULSE is False there; the caller passes its options in), evaluated from the source
 // with `ast`, never imported. Derived values are computed in double precision and written as float literals;
 // a trailing `// = expr` shows the Python expression.
 //
@@ -37,7 +37,7 @@ constexpr float SILENT_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log
 constexpr float BASS_AVG_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log(1.0 - 0.1)
 }  // namespace prph::light_show
 
-// ---- tempo (prph_strk/tempo.py): 182 constants
+// ---- tempo (prph_strk/tempo.py): 171 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -146,7 +146,6 @@ constexpr float HIT_MIN_DB = -30.0f;
 constexpr float SURGE_DB = 6.0f;
 constexpr float SURGE_HOLD_S = 0.25f;
 constexpr double SURGE_HOLD_S_F64 = 0.25;
-constexpr float CLOCK_PULL = 0.35f;
 constexpr float CLOCK_WINDOW = 0.2f;
 constexpr float CLOCK_HALF_TAU_S = 4.0f;
 constexpr float CLOCK_FLIP = 1.5f;
@@ -157,9 +156,6 @@ constexpr float CLOCK_JUMP = 0.08f;
 constexpr float CLOCK_NUDGE_TAU_S = 0.3f;
 constexpr float CLOCK_SIGMA_UNKNOWN = 0.2f;
 constexpr float CLOCK_STRENGTH_REF = 0.5f;
-constexpr float PLL_FN_BEATS = 0.04f;
-constexpr float PLL_ZETA = 0.9f;
-constexpr float PLL_DENSITY_BEATS = 2.0f;
 constexpr float KF_SIGMA_BEATS = 0.07f;
 constexpr float KF_STRENGTH_MIN = 0.15f;
 constexpr float KF_Q_PHASE = 4e-06f;  // = 0.002 ** 2
@@ -180,13 +176,6 @@ constexpr float LOCK_N_FULL = 3.0f;
 constexpr float LOCK_SLIP_N = 4.0f;
 constexpr float LOCK_SLIP_R = 0.45f;
 constexpr float CLOCK_PARITY_TAU_S = 8.0f;
-constexpr bool BEAT_BLEND = false;
-constexpr float BLEND_VOTE_S = 4.0f;
-constexpr float BLEND_SHARP = 4.0f;
-constexpr float BLEND_EVIDENCE = 0.5f;  // = CLOCK_STRENGTH_REF
-constexpr float BLEND_TAU_S = 1.0f;
-constexpr float BLEND_MIN = 0.02f;
-constexpr bool GROOVE = false;
 constexpr int GROOVE_BEATS = 4;
 constexpr int GROOVE_BINS = 12;
 constexpr float GROOVE_TAU_S = 8.0f;
@@ -253,7 +242,6 @@ constexpr float TICK_MIN_STRENGTH = 0.2f;
 constexpr float TICK_MASK = 0.05f;
 constexpr float TICK_GROUP_SHARE = 0.25f;
 constexpr int TICK_REACH = 5;
-// skipped BEAT_CLOCK: reads the environment (PRPH_BEAT_CLOCK); the port fixes the Kalman clock
 }  // namespace prph::tempo
 
 // ---- timbre (prph_strk/timbre.py): 22 constants
@@ -426,9 +414,8 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 124 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 113 constants
 namespace prph::wled_effects {
-constexpr float PALETTE_PERIOD_S = 120.0f;
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
 constexpr float SAT_WILD = 1.0f;
@@ -452,8 +439,6 @@ constexpr float MELODY_GLOW_EDGE = 0.12f;
 constexpr float MELODY_GLOW_SIGMA = 0.02f;
 constexpr float MELODY_GLOW_TAIL_S = 0.3f;
 constexpr float MELODY_GLOW_LEVEL = 0.8f;
-// wled_effects.MELODY_GLOW_COLOUR: tuple of 3 floats
-inline constexpr float MELODY_GLOW_COLOUR[3] = {1.0f, 0.85f, 0.6f};
 constexpr float MELODY_PRESENT_FLOOR = 0.5f;
 constexpr float MELODY_GLOW_LOCAL_SIGMA = 0.06f;
 constexpr float MELODY_GLOW_SAT_MIN = 0.55f;
@@ -477,8 +462,6 @@ constexpr float BEAT_STEP = 2.0f;
 constexpr float CHASE_SPEED_TAU_S = 0.08f;
 // wled_effects.BAND_CENTRES: tuple of 3 floats
 inline constexpr float BAND_CENTRES[3] = {0.16666666666666666f, 0.5f, 0.8333333333333334f};
-constexpr float KEY_WEIGHT = 0.8f;
-constexpr float HUE_TAU_S = 2.0f;
 constexpr float MUSIC_HUE_TAU_S = 1.0f;
 constexpr float KEY_COLOUR_FROM = 0.3f;
 constexpr float KEY_COLOUR_FULL = 0.6f;
@@ -498,13 +481,10 @@ constexpr float RING_MOOD = 0.7f;
 constexpr float DROP_SWELL = 1.2f;
 constexpr float TICK_SIGMA = 0.009f;
 constexpr float TICK_TAU_S = 0.08f;
-constexpr float TICK_GAIN = 0.8f;
 constexpr float TICK_FLOOR = 0.6f;
 // wled_effects.TICK_GROUP_X: tuple of 2 floats
 inline constexpr float TICK_GROUP_X[2] = {0.12f, 0.04f};
 constexpr float TICK_FOCUS = 0.9f;
-// wled_effects.TICK_COLOUR: tuple of 3 floats
-inline constexpr float TICK_COLOUR[3] = {1.0f, 0.9f, 0.7f};
 constexpr float TICK_SURROUND_SIGMA = 0.027f;
 constexpr float TICK_CORE_SIGMA = 0.009f;
 constexpr float TICK_CONSERVE = 2.0f;
@@ -512,15 +492,10 @@ constexpr float CRASH_GAIN = 1.2f;
 constexpr float CRASH_FROM = 0.45f;
 constexpr float CRASH_FULL = 0.85f;
 constexpr float TICK_DIP_MAX = 8.0f;
-// wled_effects.TICK_COLOUR_TREBLE: tuple of 3 floats
-inline constexpr float TICK_COLOUR_TREBLE[3] = {1.0f, 0.95f, 1.0f};
 constexpr float TICK_CALM_FAVOUR = 0.5f;
 constexpr float WIDE_GAIN = 1.0f;
 constexpr float WIDE_DRAW_FLOOR = 0.6f;
 constexpr float WIDE_SIGMA = 0.014f;
-constexpr int WIDE_FILLERS = 6;
-constexpr float WIDE_FILLER_AMOUNT = 0.25f;
-constexpr float WIDE_SCATTER = 0.05f;
 constexpr int WIDE_QUEUE_MAX = 48;
 // wled_effects.WIDE_HASH: tuple of 3 ints
 inline constexpr int WIDE_HASH[3] = {73, 151, 97};
@@ -555,7 +530,6 @@ constexpr float RING_T = 0.04f;
 constexpr float CRASH_T = 0.06f;
 constexpr float SURGE_T = 0.12f;
 constexpr float MUSIC_HUE_T = 3.141592653589793f;  // = math.pi * MUSIC_HUE_TAU_S
-constexpr float CLOCK_HUE_T = 6.283185307179586f;  // = math.pi * HUE_TAU_S
 constexpr float RAINBOW_RISE_S = 0.06f;
 constexpr float RAINBOW_RISE_GAIN = 1.1967139282993533f;  // = (RAINBOW_SETTLE_S / RAINBOW_RISE_S) ** (RAINBOW_RISE_S / (RAINBOW_SETTLE_S - RAINBOW_RISE_S))
 constexpr float SHADOW_T = 0.06f;

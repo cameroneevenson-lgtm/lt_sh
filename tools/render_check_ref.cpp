@@ -15,15 +15,11 @@ int main(int argc, char** argv) {
     prph::effects::init_tables();
     auto s = std::make_unique<prph::effects::EffectState>();
     s->draw_fps = kDrawFps;
-    s->inertia = true;
-    s->interlace = true;
-    s->colour_hits = true;  // the device's default look (NVS chits / clhits default on)
-    s->clear_hits = true;
     static float rgb[kPixels * 3];
     prph::Features f;
     for (int k = 0; k < kFrames; ++k) {
         loud_features(k, f);
-        prph::effects::render(f, kPixels, false, *s, rgb);
+        prph::effects::render(f, kPixels, *s, rgb);
     }
     if (!header) {  // raw dump for comparing two builds
         fwrite(rgb, sizeof rgb, 1, stdout);

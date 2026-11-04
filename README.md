@@ -125,9 +125,8 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   the next frame into the second grb buffer while the first is on the wire; show time rebases at each start.
 - **The show is prph::Core** (prph_strk's prph_core). `Core::init` once at boot on `hy_analyse` (its `restart()` needs
   more than the 4 KB main task); `restart()` on every IDLE_SHOW start (under the lock); per hop of 441 samples (50 Hz)
-  `feed` -> `analyse` -> a 3-deep queue. Config = Cameron's live PC look: inertia (+ interlace), dither (NVS `dither`), colour_hits + clear_hits (NVS `chits`/`clhits`), brightness 0.35,
-  wide hits (512), no swarm, the mic curve and `MIC_GAIN`, the silence gate on; 288 virtual pixels on 144 + 144 LEDs
-  (output 1 not fitted), mirror off.
+  `feed` -> `analyse` -> a 3-deep queue. Config = the core's one look (nothing but brightness 0.35 and the silence gate is configurable), wide window 512, the mic curve and `MIC_GAIN`, the silence gate on; 288 virtual pixels on 144 + 144 LEDs
+  (output 1 not fitted).
 - **One clock, the mic's.** Core stamps analysis j at j / 50 s (a count of hops). Each analysis's wall time minus its
   show time is an offset; their upper envelope (sinking 20 us per analysis, so it follows the mic's ppm drift: this
   unit's mic measured -36..-140 ppm over 1-minute runs, too short to settle the number) maps wall time to show time.
@@ -142,20 +141,17 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   esp_timer since the mic started (`ppm`).
 - **RAM.** Core (116,224 B) is raw storage in `.bss`, constructed at boot; Buffers is one heap allocation at boot (3,888 B
   smaller than prph_core's default: `CMakeLists.txt` builds it with `PRPH_GLOW_COLOUR=0`, which leaves the coloured melody
-  glow out; the device never sets `melody_glow_colour`, and `Core::init` refuses it). Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
+  glow out: the melody glow is always drawn, warm white). Both in `.bss` did not link at first (the ESP32's static DRAM segment `dram0_0_seg` is 180,736 B; the rest of
   internal RAM, the 0x3FFE0000 bank, is heap only). prph_core's shared FFT twiddles (`417d431`) and in-place FFT
   (`249e67c`) took 13.5 KB off Core and 14 KB off Buffers. The `/capture` stream buffer (16 KB) exists only while a
   capture runs; `/status` streams through a static 1 KB buffer (the document is about 9 KB once the event rings are
   full). Task stacks are sized to their measured peaks plus at least 1 KB (the heap tables below); `/status` `tasks`
   gives every task's `stack_free`.
-- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1&dither=0|1&dither_lock=0|1&beat_blend=0|1&spark_width=0.2..2.0&colour_hits=0|1&clear_hits=0|1`** (any subset; local subnet only;
-  all values checked before any is written) writes NVS `draw_fps` / `bright` / `gate` / `dither` / `dlock` / `blend` / `swidth` (float bits, like `bright`) / `chits` / `clhits` and restarts the unit: the core is
-  configured once, at boot. `draw_fps` must be a multiple of the analysis rate (50). Dither off:
-  `curl -X POST "http://172.16.1.222/settings?dither=0"` (`=1` restores it); `curl -X POST "http://172.16.1.222/settings?dither_lock=0"` makes the dither per channel again
-  (`=1`: R, G, B step together). `/status` `settings.dither`, `settings.dither_lock` and `hybrid.show.*` report them;
-  `white_soft`, `swarm` and `sway_clock` are gone from prph_core (the rule fold); a stored NVS `sway` key is ignored.
-  Since prph_core dc99f7d: `beat_blend` off, `spark_width` 1.0, `colour_hits` on, `clear_hits` on (Cameron's PC look; each in `/status` `settings.*` and `hybrid.show.*`). `ticks`, `onset` and `crash_contrast` are back in IRAM after the fold (13.6 KB IRAM free).
-  `render_check` renders with `colour_hits` and `clear_hits` on, as the device's default.
+- **`POST /settings?draw_fps=N&brightness=F&silence_gate=0|1`** (any subset; local subnet only;
+  all values checked before any is written) writes NVS `draw_fps` / `bright` / `gate` and restarts the unit: the core is
+  configured once, at boot. `draw_fps` must be a multiple of the analysis rate (50). Since prph_core `33a26ee` the show has one look: dither (channel-locked), colour hits, clear hits,
+  wide hits, inertia and the melody glow are always on and no longer settings; `dither`, `dither_lock`, `beat_blend`, `spark_width`, `colour_hits` and `clear_hits` are now a 400 / "nothing to set". `/status` `settings` and `hybrid.show.*` list what is left.
+  **Behaviour change:** the melody glow used to be off by default on the device (NVS `mel_glow`); it is now always drawn, warm white (`PRPH_GLOW_COLOUR=0`). `render_check` renders the one look.
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
 - **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority, run time since boot (`now_us` is the counter), so two polls give each core's idle share, and `stack_free` (bytes never used since boot).
 - **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction) and esp-dsp's kernel are linked into IRAM (since prph_core 367daea, W6, `sinf`/`cosf`/`floorf` run per frame, not per pixel, and are back in flash); FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
@@ -348,10 +344,10 @@ over `/ota`, valid on every boot. Measured on the unit:
 ## Settings
 
 Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaults); NVS namespace `lt_sh`
-overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `mirror` (off), `n_virtual` (288), `max_ma`
-(2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `mel_glow`, `col_clock`, `an_hz` (50, or 25), `mic_right`
-(PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35),
-`gate` (on), `dither` (on), `dlock` (on, channel-locked dither), `blend` (off), `swidth` (1.0, float bits), `chits` (on) and `clhits` (on), the last nine written by `POST /settings`.
+overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `n_virtual` (288), `max_ma`
+(2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `an_hz` (50, or 25), `mic_right`
+(PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.35) and
+`gate` (on), the last three written by `POST /settings`. Since prph_core `33a26ee` (one look) the old NVS keys `mirror`, `mel_glow`, `col_clock`, `dither`, `dlock`, `blend`, `swidth`, `chits` and `clhits` are no longer read (left on the devices, ignored).
 
 ## Float flags
 

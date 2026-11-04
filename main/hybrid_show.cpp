@@ -705,14 +705,6 @@ void status_json(JsonW& j) {
         j.kv("n_virtual", c.n_virtual);
         j.kv("n_leds", g_core->n_leds());
         j.kvf("brightness", c.brightness, 3);
-        j.kv("inertia", c.inertia);
-        j.kv("dither", c.dither);
-        j.kv("dither_lock", c.dither_lock);
-        j.kv("beat_blend", c.beat_blend);
-        j.kvf("spark_width", c.spark_width, 3);
-        j.kv("colour_hits", c.colour_hits);
-        j.kv("clear_hits", c.clear_hits);
-        j.kv("wide_hits", c.wide_hits);
         j.kv("silence_gate", c.silence_gate);
     }
     j.kv("runs", static_cast<unsigned long>(g_runs.load()));

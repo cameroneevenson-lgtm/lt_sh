@@ -304,9 +304,6 @@ void TimbreMeter::step(const float* spectrum, float dt, TimbreFrame& out) {
         vy += s.chroma[c] * s.unit[c][1];
         csum += s.chroma[c];
     }
-    float hue = std::fmod(std::atan2(vy, vx) / kTwoPi, 1.0f);  // Python's % 1.0: into [0, 1)
-    if (hue < 0.0f) hue += 1.0f;
-    out.key_hue = hue;
     out.tonal = std::fmin(1.0f, std::hypot(vx, vy) / std::fmax(csum, 1e-9f) * 2.0f);
     out.percussive = s.percussive;
     out.perc_share = s.perc_share;

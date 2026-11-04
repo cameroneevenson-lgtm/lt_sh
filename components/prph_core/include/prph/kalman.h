@@ -1,19 +1,17 @@
 // prph::KalmanClock -- port of tempo.KalmanClock (with the _LoopClock it extends and its LockMeter) and tempo.GrooveMeter,
-// as shipped (ESP32 plan task 17). The PC show's default beat clock: TempoTracker(clock="kalman", groove=True).
+// as shipped (ESP32 plan task 17). The PC show's only beat clock (2026-11-03): TempoTracker always runs it with the groove.
 //
 // Seat: TempoTracker::init(&clock) and the tracker calls KalmanClock::step(in, out) every frame after its forget step,
 // as the Python calls `self._clock.step(...)`; the GrooveMeter runs inside the same step right after the clock, on the
 // same inputs, as TempoTracker.step runs `self._groove.step(self.bpm, loop, onset_strength, now)` after it. The tracker's
 // phase/lock/nudge/sigma/trim come back through TempoClockOut; the clock's events and the groove places are read here.
-// BeatBlend is ported behind Config::beat_blend (off by
-// default); Features.beats stays empty unless it is on.
 //
 // Use:  KalmanClock clock; clock.init(); TempoTracker tr; tr.init(&clock);  (the tracker's init does not reset the
 // clock: reset both together, as the Python builds both in TempoTracker.__init__). Per frame tr.step(...), then
 // tr.phase()/lock()/nudge()/sigma()/trim(), clock.n_groove()/groove() for Features.groove, clock.state().events.
 //
 // State: KalmanState, fixed size, no allocation; step() calls no allocator. LockMeter.sigma is not ported: KalmanClock's
-// sigma is its own sqrt(p00) (only the PLL clock, not ported, reads the meter's).
+// sigma is its own sqrt(p00) (no clock the show runs reads the meter's).
 //
 // Time: `now` and the onset times are OnsetDetector's (its Kahan-summed now()), used as given. dt = now - previous now is
 // exact in float (Sterbenz: consecutive frame times are within a factor of two of each other after the first frame), and

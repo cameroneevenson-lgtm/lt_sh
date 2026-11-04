@@ -23,12 +23,10 @@ uint8_t gamma_byte(const uint8_t* lut, float v) {
 
 static_assert(kMaxLeds == prph::kMaxLeds, "output::kMaxLeds is Buffers' kMaxLeds");
 
-// The local double copies of wled_output.DITHER_PHI / DITHER_PHI_CHANNEL: the header's are float32, whose 1.6e-8 error is
-// 5e-6 of a phase by pixel 287. Held equal to the header's by the casts below.
-constexpr double kPhi = 0.6180339887498949;
-constexpr double kPhiChannel = 0.7548776662466927;
-static_assert(static_cast<float>(kPhi) == wled_output::DITHER_PHI, "DITHER_PHI drifted from the generated header");
-static_assert(static_cast<float>(kPhiChannel) == wled_output::DITHER_PHI_CHANNEL, "DITHER_PHI_CHANNEL drifted");
+// Dither::kLockStep / kLockPixel are written from the double values of wled_output.DITHER_PHI / DITHER_PHI_CHANNEL (the
+// header's are float32, whose 1.6e-8 error would move the threshold); held equal to the header's by the casts below.
+static_assert(static_cast<float>(0.6180339887498949) == wled_output::DITHER_PHI, "DITHER_PHI drifted from the generated header");
+static_assert(static_cast<float>(0.7548776662466927) == wled_output::DITHER_PHI_CHANNEL, "DITHER_PHI_CHANNEL drifted");
 static_assert(Dither::kLockStep == 2654435769u && Dither::kLockPixel == 3242174889u, "the locked dither's steps (wled_output)");
 
 // The gamma curve, float, at v in 0..1: the table linear-interpolated at kGammaSteps v (unrounded, 0..255 units).
@@ -42,15 +40,10 @@ float gamma_float(const float* table, float v) {
 
 // floorf / ceilf without libm (software on the ESP32, hundreds of cycles): the same value for |x| < 2^23, which holds for
 // every use here (0..256.5 units). Only the sign of a zero result can differ (floorf(-0) is -0, this is +0); every caller
-// casts the result to a byte or clamps it where -0 and +0 give the same byte, and Dither::apply's v <= 0 branch overrides
-// the one place a signed zero could reach the residual. test_dither / test_output_interp hold it exact.
+// casts the result to a byte or compares it, where -0 and +0 are the same. test_dither / test_output_interp hold it exact.
 inline float fast_floor(float x) {
     const float t = static_cast<float>(static_cast<int>(x));
     return t > x ? t - 1.0f : t;
-}
-inline float fast_ceil(float x) {
-    const float t = static_cast<float>(static_cast<int>(x));
-    return t < x ? t + 1.0f : t;
 }
 
 // The virtual strip's value on LED `i` of `n_leds`: np.linspace(0, 1, n) on both ends, linear. Not called when
@@ -133,49 +126,12 @@ void make_gamma_table(float gamma, float* table) {
 void Dither::reset() {
     channels = 0;
     phase = 0;
-    for (float& r : residual) r = 0.0f;
 }
 
+// wled_output.Dither.apply / relock: one threshold per pixel and frame in 32-bit fixed point, integer arithmetic, so the
+// decisions are the Python's bit for bit wherever the float values agree. Nothing is carried but the phase.
 void Dither::apply(const float* v_in, int n, uint8_t* out) {
     if (n <= 0 || n > kMaxChannels) return;
-    if (lock) {
-        apply_locked(v_in, n, out);
-        return;
-    }
-    if (channels != n) {
-        // _phase_pattern: a fixed, blue-noise-like start residual in [-0.5, 0.5) per pixel and channel
-        for (int k = 0; k < n; ++k) {
-            const double index = static_cast<double>(k / 3) * kPhi + static_cast<double>(k % 3) * kPhiChannel;
-            residual[k] = static_cast<float>(index - std::floor(index) - 0.5);
-        }
-        channels = n;
-    }
-    for (int k = 0; k < n; ++k) {
-        const float v = clampf(v_in[k], 0.0f, 255.0f);
-        const float total = v + residual[k];
-        float o = clampf(fast_floor(total + 0.5f), 0.0f, 255.0f);
-        const bool low = v < wled_output::DITHER_LOW;
-        // a dim pixel may only alternate between the two levels either side of its value, never strobe wider
-        if (low) o = clampf(o, fast_floor(v), fast_ceil(v));
-        const float lim = low ? wled_output::DITHER_LOW_RESIDUAL : wled_output::DITHER_RESIDUAL;
-        float r = clampf(total - o, -lim, lim);
-        // steady black and steady white never flicker: nothing to dither, so nothing carried
-        if (v <= 0.0f) {
-            o = 0.0f;
-            r = 0.0f;
-        } else if (v >= 255.0f) {
-            o = 255.0f;
-            r = 0.0f;
-        }
-        out[k] = static_cast<uint8_t>(o);
-        residual[k] = r;
-    }
-}
-
-// The locked dither (wled_output.Dither._apply_locked / relock): one threshold per pixel and frame in 32-bit fixed point,
-// integer arithmetic, so the decisions are the Python's bit for bit wherever the float values agree. Nothing is carried
-// but the phase.
-void Dither::apply_locked(const float* v_in, int n, uint8_t* out) {
     if (channels != n) {  // a new strip: the phase from the start
         phase = 0;
         channels = n;
@@ -195,18 +151,8 @@ void Dither::apply_locked(const float* v_in, int n, uint8_t* out) {
     phase += kLockStep;
 }
 
-void Dither::lowered(const uint8_t* mark, const float* v, int n) {
-    if (lock || channels != n) return;  // locked: relock carried it
-    for (int k = 0; k < n; ++k) {
-        if (!(mark[k] & 1u)) continue;
-        const float lim =
-            v[k] < wled_output::DITHER_LOW ? wled_output::DITHER_LOW_RESIDUAL : wled_output::DITHER_RESIDUAL;
-        residual[k] = clampf(residual[k] + 1.0f, -lim, lim);
-    }
-}
-
 void Dither::relock(uint8_t* out, uint8_t* mark, const float* v, int n) const {
-    if (!lock || channels != n) return;
+    if (channels != n) return;  // no frame applied at this size: nothing to relock
     constexpr float floor_ = wled_output::DITHER_LOCK_FLOOR;
     const uint32_t made = phase - kLockStep;  // the frame apply() just made
     for (int p = 0; p + 2 < n; p += 3) {
@@ -242,7 +188,7 @@ void Dither::relock(uint8_t* out, uint8_t* mark, const float* v, int n) const {
 // -- _within_budget ------------------------------------------------------------------------------------------------
 
 void within_budget(uint8_t* out, const float* v, int n, float max_ma, float ma_per_led, float idle_ma_per_led,
-                   Dither* dither, uint8_t* mark) {
+                   const Dither& dither, uint8_t* mark) {
     if (n <= 0) return;
     const double per_level = static_cast<double>(ma_per_led) / 3.0 / 255.0;
     const double allowed_d = std::floor(
@@ -305,63 +251,77 @@ void within_budget(uint8_t* out, const float* v, int n, float max_ma, float ma_p
         }
         excess -= take;
     }
-    if (dither != nullptr) {
-        dither->relock(out, mark, v, n);  // locked: a pixel's channels go down together, and it owes the level
-        dither->lowered(mark, v, n);      // unlocked: the residual carries it
-    }
+    dither.relock(out, mark, v, n);  // a pixel's channels go down together
 }
 
 // -- finish --------------------------------------------------------------------------------------------------------
 
-void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, float brightness, Dither* dither,
-            Limiter& limiter, float dt, Work& work, uint8_t* grb) {
-    if (n_virtual <= 0 || n_leds <= 0 || n_leds > kMaxLeds) return;
-    const int n = 3 * n_leds;
-    const bool bytes_path = dither == nullptr && brightness >= 1.0f;  // wled_output.finish's fast path
-    const float bright = brightness > 0.0f ? brightness : 0.0f;
+namespace {
 
+// The LEDs' gamma values (0..255 units, unrounded) into work.v, R G B order; returns their sum.
+float gamma_frame(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, Work& work) {
     float total = 0.0f;
     float c[3];
     for (int i = 0; i < n_leds; ++i) {
         copy_or_resample(rgb, n_virtual, n_leds, i, c);
         for (int ch = 0; ch < 3; ++ch) {
             const float g = gamma_float(gamma_table, c[ch]);
-            float s;
-            if (bytes_path) {
-                s = fast_floor(g + 0.5f);  // to_bytes: (v ** gamma * 255 + 0.5) truncated
-            } else {
-                s = brightness < 1.0f ? g * bright : g;
-            }
-            work.v[3 * i + ch] = s;
-            total += s;
+            work.v[3 * i + ch] = g;
+            total += g;
         }
     }
-    const float applied = limiter_step(limiter, total, n_leds, dt);
+    return total;
+}
 
-    if (bytes_path) {
-        // limit(): floor(byte * scale) when the scale bites
-        for (int k = 0; k < n; ++k) {
-            work.out[k] = applied < 1.0f ? static_cast<uint8_t>(fast_floor(work.v[k] * applied))
-                                         : static_cast<uint8_t>(work.v[k]);
-        }
-    } else {
-        // limit_float(): the same scale, without the floor; then quantise and hold the budget
-        if (applied < 1.0f)
-            for (int k = 0; k < n; ++k) work.v[k] *= applied;
-        for (int k = 0; k < n; ++k) work.v[k] = clampf(work.v[k], 0.0f, 255.0f);
-        if (dither != nullptr) {
-            dither->apply(work.v, n, work.out);
-        } else {
-            for (int k = 0; k < n; ++k) work.out[k] = static_cast<uint8_t>(fast_floor(work.v[k] + 0.5f));
-        }
-        within_budget(work.out, work.v, n, limiter.max_ma, limiter.ma_per_led, limiter.idle_ma_per_led, dither,
-                      work.mark);
-    }
+void to_wire(const Work& work, int n_leds, uint8_t* grb) {
     for (int i = 0; i < n_leds; ++i) {  // R, G, B -> G, R, B on the wire
         grb[3 * i] = work.out[3 * i + 1];
         grb[3 * i + 1] = work.out[3 * i];
         grb[3 * i + 2] = work.out[3 * i + 2];
     }
+}
+
+}  // namespace
+
+void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, float brightness, Dither& dither,
+            Limiter& limiter, float dt, Work& work, uint8_t* grb) {
+    if (n_virtual <= 0 || n_leds <= 0 || n_leds > kMaxLeds) return;
+    const int n = 3 * n_leds;
+    const float bright = brightness > 0.0f ? brightness : 0.0f;
+    float total = gamma_frame(rgb, n_virtual, n_leds, gamma_table, work);
+    if (brightness < 1.0f) {
+        total = 0.0f;
+        for (int k = 0; k < n; ++k) {
+            work.v[k] *= bright;
+            total += work.v[k];
+        }
+    }
+    const float applied = limiter_step(limiter, total, n_leds, dt);
+    // limit_float(): the scale without a floor; then the dither, and the budget held
+    if (applied < 1.0f)
+        for (int k = 0; k < n; ++k) work.v[k] *= applied;
+    for (int k = 0; k < n; ++k) work.v[k] = clampf(work.v[k], 0.0f, 255.0f);
+    dither.apply(work.v, n, work.out);
+    within_budget(work.out, work.v, n, limiter.max_ma, limiter.ma_per_led, limiter.idle_ma_per_led, dither, work.mark);
+    to_wire(work, n_leds, grb);
+}
+
+void finish_bytes(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, Limiter& limiter, float dt,
+                  Work& work, uint8_t* grb) {
+    if (n_virtual <= 0 || n_leds <= 0 || n_leds > kMaxLeds) return;
+    const int n = 3 * n_leds;
+    float total = 0.0f;
+    gamma_frame(rgb, n_virtual, n_leds, gamma_table, work);
+    for (int k = 0; k < n; ++k) {
+        work.v[k] = fast_floor(work.v[k] + 0.5f);  // to_bytes: (v ** gamma * 255 + 0.5) truncated
+        total += work.v[k];
+    }
+    const float applied = limiter_step(limiter, total, n_leds, dt);
+    // limit(): floor(byte * scale) when the scale bites
+    for (int k = 0; k < n; ++k) {
+        work.out[k] = applied < 1.0f ? static_cast<uint8_t>(fast_floor(work.v[k] * applied)) : static_cast<uint8_t>(work.v[k]);
+    }
+    to_wire(work, n_leds, grb);
 }
 
 // -- the first port (uint8 LUT) ------------------------------------------------------------------------------------

@@ -28,7 +28,8 @@ project(lt_sh)
 
 # prph_core is vendored and never edited here: its FFT backend is chosen from outside (PUBLIC: main sees the same header).
 # Every lt_sh build runs esp-dsp's FFT (backend 1, main/fft_backend.cpp); main/fft_check.cpp guards it at boot.
-# PRPH_GLOW_COLOUR=0 leaves the coloured melody glow out (3.9 KB of Buffers; the device never sets melody_glow_colour).
+# PRPH_GLOW_COLOUR=0 leaves the coloured melody glow out (3.9 KB of Buffers): there is no melody_glow_colour setting any more,
+# and 0 means the always-drawn melody glow is warm white.
 # PUBLIC for both: sizeof(Buffers), which main allocates, must be the library's.
 idf_component_get_property(lt_sh_prph_lib prph_core COMPONENT_LIB)
 target_compile_definitions(${lt_sh_prph_lib} PUBLIC PRPH_FFT_BACKEND=1 PRPH_GLOW_COLOUR=0)

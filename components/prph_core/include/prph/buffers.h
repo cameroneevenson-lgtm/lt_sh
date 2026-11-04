@@ -29,7 +29,7 @@ struct Buffers {
     float rgb[kMaxVirtual * 3];
     uint8_t grb[kMaxLeds * 3];
 
-    // The output stage: the float gamma table (output::make_gamma_table), the dither's residual, the current limiter's
+    // The output stage: the float gamma table (output::make_gamma_table), the dither's phase, the current limiter's
     // state and finish()'s scratch.
     float gamma_table[output::kGammaTableSize];
     output::Dither dither;

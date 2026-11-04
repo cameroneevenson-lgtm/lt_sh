@@ -1,5 +1,5 @@
 // prph::TimbreMeter -- port of timbre.TimbreMeter (what kind of sound it is): the harmonic/percussive split by median
-// filtering, perc_share, the bass/mid/treble pulses and perceived levels, the key chroma and its hue/tonal on the circle
+// filtering, perc_share, the bass/mid/treble pulses and perceived levels, the key chroma and its tonal (clarity) on the circle
 // of fifths, the spectral centroid, and chroma_now from the harmonic part's spectral peaks.
 //
 // On the 513-bin spectrum of the 1024-point FFT (prph::Analyzer::spectrum()). `bands` is the same dial as the Python's:
@@ -33,11 +33,10 @@ struct TimbreFrame {
     const float* percussive;
     float perc_share;
     float pulse[kTimbreLevelBands];
-    float key_hue;
-    float tonal;
+    float tonal;           // how clearly there is a harmonic centre on the circle of fifths (HarmonyTracker's input)
     float centroid;
     float levels[kTimbreLevelBands];
-    float chroma[12];      // the eased key chroma, chromatic order (C = 0)
+    float chroma[12];      // the eased chroma `tonal` is drawn from, chromatic order (C = 0)
     float chroma_now[12];  // this frame's peak chroma from HARMONY_LO_HZ up, sums to 1 (zeros when silent)
 };
 

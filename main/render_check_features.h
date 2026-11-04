@@ -44,9 +44,7 @@ inline void loud_features(int k, prph::Features& f) {
     f.pulse[1] = 0.5f;
     f.pulse[2] = 0.4f;
     f.perc_share = 0.5f;
-    f.key_hue = 0.3f;
     f.key_conf = 0.6f;
-    f.tonal = 0.5f;
     f.centroid = 0.55f;
     f.melody_weight = 0.6f;
     f.melody_note = 0.4f;

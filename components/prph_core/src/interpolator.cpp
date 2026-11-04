@@ -12,12 +12,6 @@ float floored_mod(float x, float m) { return x - m * std::floor(x / m); }
 // interpolator._lerp: cur pulled back toward prev by 1 - u; exactly cur at u = 1.
 float lerp(float prev, float cur, float u) { return cur + (prev - cur) * (1.0f - u); }
 
-// interpolator._lerp_turn: the short way round the circle of turns.
-float lerp_turn(float prev, float cur, float u) {
-    const float apart = floored_mod(prev - cur + 0.5f, 1.0f) - 0.5f;
-    return floored_mod(cur + apart * (1.0f - u), 1.0f);
-}
-
 // Times are floats: a draw this close to the latest analysis is the latest itself. interpolator.U_SNAP (1e-6) is the
 // float64 clock's; a float32 show time under 512 s carries up to 3.05e-5 s of grain in `since`, 1.5e-3 of u at 50 Hz
 // analysis (7.6e-4 at 25), so the draw on the next analysis's time could lerp at u = 0.9985 instead of holding. The draws
@@ -55,13 +49,11 @@ bool Interpolator::at(float t, Features& out) {
         r.mood = lerp(prev_.mood, cur_.mood, u);
         r.perc_share = lerp(prev_.perc_share, cur_.perc_share, u);
         r.centroid = lerp(prev_.centroid, cur_.centroid, u);
-        r.tonal = lerp(prev_.tonal, cur_.tonal, u);
         r.crash = lerp(prev_.crash, cur_.crash, u);
         r.entrance = lerp(prev_.entrance, cur_.entrance, u);
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
-        r.key_hue = lerp_turn(prev_.key_hue, cur_.key_hue, u);
     }
     if (since > 0.0f) {
         // PHASE: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until

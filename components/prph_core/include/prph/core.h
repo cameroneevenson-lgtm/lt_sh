@@ -29,8 +29,9 @@
 //    frame-to-frame dt exact: Sterbenz). Mood, Entrance and Ticks keep their own double clocks, which need none, and
 //    nothing compares them with it.
 //  - the show time (Features.t, the interpolator, the effect state's frame time, freeze and queued sparks) moves back by
-//    kShowRebaseS (240 s: two turns of the colour clock, a whole number of analyses and draws) once it passes twice that,
-//    so a float show time keeps 3e-5 s resolution.
+//    kShowRebaseS (240 s: a whole number of analyses and draws at every rate the port runs) once it passes twice that, so a
+//    float show time keeps 3e-5 s resolution. The drawing reads only differences of show times, so any such shift is
+//    invisible; 240 s is kept from when the 2-minute colour clock (gone 2026-11-03) also had to turn whole.
 //
 // Silence gate (cfg.silence_gate, device only, OUTSIDE parity: the Python has no counterpart and every parity run has it
 // off): the raw (pre-gain) samples are windowed every analysis and their power over the 55 Hz-11 kHz bins is compared with
@@ -49,7 +50,6 @@
 #include <cstdint>
 
 #include "prph/analyzer.h"
-#include "prph/beat_blend.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
 #include "prph/crash_contrast.h"
@@ -67,7 +67,7 @@
 
 namespace prph {
 
-constexpr double kShowRebaseS = 240.0;                  // 2 x wled_effects::PALETTE_PERIOD_S
+constexpr double kShowRebaseS = 240.0;                  // whole analyses and draws at 25-50 Hz and 25-200 fps
 constexpr int kTimbreHistFrames = 17;                   // timbre_hpss_frames at 50 Hz, the fastest analysis
 constexpr float kGateOpenDb = 6.0f;                     // silence gate: open this far over the room floor ...
 constexpr float kGateCloseDb = 3.0f;                    // ... close under this ...
@@ -80,7 +80,7 @@ constexpr float kGateHoldS = 1.0f;                      // ... once it has staye
 enum Stage : int {
     kStFeedAnalyzer,    // feed: Analyzer.feed
     kStFeedPitch,       // feed: PitchSpectrum.feed
-    kStFeedWide,        // feed: WideHits.step (only with cfg.wide_hits)
+    kStFeedWide,        // feed: WideHits.step
     kStFeedCopy,        // feed: the gate's ring copy and the gain
     kStFeedTotal,       // feed: the whole call
     kStGate,            // analyse: the analysis-clock rebase check and the silence gate's FFT
@@ -96,7 +96,6 @@ enum Stage : int {
     kStMelody,
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
-    kStBlend,           // BeatBlend.step (only with cfg.beat_blend)
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
 };
@@ -186,7 +185,6 @@ private:
     float timbre_history_[kTimbreHistFrames * kTimbreMaxBands];
     KalmanClock kalman_;
     TempoTracker tempo_;
-    BeatBlend blend_;            // Config::beat_blend: Features.n_beats/beats (needs tempo_ voted with blend)
     Ticks ticks_;
     HarmonyTracker harmony_;
     Entrance entrance_;

@@ -6,9 +6,9 @@
 // Not here: the beat clock. TempoTracker::step calls a TempoClock (below) after the tempo is settled, with the same
 // arguments the Python passes `self._clock.step(...)`; task 17 supplies KalmanClock (+ GrooveMeter, which needs the same
 // inputs and runs right after the clock in the Python) behind that interface. Without a clock the outputs keep the
-// Python TempoTracker's defaults (phase 0, lock 1, nudge/sigma/trim 0). Not ported: the legacy
-// BeatClock and the PLL clock. BeatBlend and its
-// votes are ported behind Config::beat_blend (off), and the optional second sources (PulseMeter, ChordFlux: TEMPO_PULSE/TEMPO_CHORDS are off and the profile never turns them on).
+// Python TempoTracker's defaults (phase 0, lock 1, nudge/sigma/trim 0). The Kalman clock is the Python's only clock
+// (2026-11-03). Not ported: the optional second sources (PulseMeter, ChordFlux: TEMPO_PULSE/TEMPO_CHORDS are off and the
+// profile never turns them on).
 //
 // Time: the tracker has no clock of its own. `now` and the onset times are OnsetDetector's (its Kahan-summed now(), and
 // last_time() for an onset), stored as given. Every comparison of two times against a span (WINDOW_S, RECOMPUTE_S,
@@ -29,7 +29,6 @@
 namespace prph {
 
 constexpr int kTempoOnsetCap = 64;    // onsets of the last WINDOW_S: <= 55 at MIN_IOI_S 0.15 s; power of two
-constexpr int kTempoVoteCap = 16;     // BLEND_VOTE_S / RECOMPUTE_S = 8 live, +1 (W4 checks it against the constants in tempo.cpp)
 constexpr int kTempoHistBins = 152;   // int(LAG_MAX_S / HIST_BIN_S) + 2 (checked against the constants in tempo.cpp)
 
 // What the Python hands its clock each frame: clock.step(bpm, now, onset_strength, onset_time, last_onset).
@@ -92,14 +91,6 @@ struct TempoState {
 
     TempoClockOut clock;              // phase, lock, nudge, sigma, trim as the clock left them
 
-    // BeatBlend's votes (TempoTracker._votes): (time, +1 up / -1 down) of each recompute's octave reading, a ring of
-    // the last BLEND_VOTE_S. Filled only with `blend`; W4 owns the logic (TODO(W4) in tempo.cpp).
-    float vote_t[kTempoVoteCap];
-    int8_t vote_v[kTempoVoteCap];
-    int vote_head, vote_n;
-    float up, down;                   // this frame's shares (0 without blend)
-    bool blend;
-
     // diagnostics
     bool recomputed;                  // a recompute ran this frame
     TempoDecision decision;           // what it decided
@@ -114,9 +105,8 @@ struct TempoState {
 
 class TempoTracker {
 public:
-    // Resets the state; `clock` (may be null) is stepped every frame after the tempo is settled. `blend`: keep the
-    // octave votes BeatBlend reads (Config::beat_blend); off, up() and down() stay 0 and nothing else changes.
-    void init(TempoClock* clock = nullptr, bool blend = false);
+    // Resets the state; `clock` (may be null) is stepped every frame after the tempo is settled.
+    void init(TempoClock* clock = nullptr);
 
     // One analysis frame: TempoTracker.step(onset_strength, now, onset_time, rise_db) as Listener calls it (strength > 0
     // only on the frame OnsetDetector reports an onset; onset_time its last_time() and rise_db its rise() then).
@@ -133,8 +123,6 @@ public:
     float nudge() const { return s_.clock.nudge; }
     float sigma() const { return s_.clock.sigma; }
     float trim() const { return s_.clock.trim; }
-    float up() const { return s_.up; }       // this frame's shares of the votes (TempoTracker._votes), 0 without blend
-    float down() const { return s_.down; }
     const TempoState& state() const { return s_; }
 
 private:

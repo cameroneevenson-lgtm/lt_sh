@@ -37,8 +37,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     if (cfg.analysis_hz < 1 || cfg.analysis_hz > 50 || rate % cfg.analysis_hz != 0 || cfg.draw_fps < cfg.analysis_hz ||
         cfg.draw_fps % cfg.analysis_hz != 0 || cfg.n_virtual < 1 || cfg.n_virtual > kMaxVirtual || cfg.n_leds[0] < 0 ||
         cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.wide_window != kWideWindow || cfg.timbre_bands < 1 ||
-        cfg.timbre_bands > kTimbreMaxBands || (cfg.melody_glow_colour && !PRPH_GLOW_COLOUR) ||
-        !(cfg.spark_width >= 0.2f && cfg.spark_width <= 2.0f)) {
+        cfg.timbre_bands > kTimbreMaxBands) {
         buf_ = nullptr;
         return false;
     }
@@ -88,8 +87,7 @@ void Core::restart() {
     timbre_.init(rate, frame_s, 0, cfg_.timbre_bands, timbre_history_, sizeof timbre_history_ / sizeof(float));
     timbre_out_ = TimbreFrame{};
     kalman_.init();
-    tempo_.init(&kalman_, cfg_.beat_blend);
-    blend_.init();
+    tempo_.init(&kalman_);
     ticks_.init(rate);
     harmony_.init();
     renew(entrance_);
@@ -114,19 +112,12 @@ void Core::restart() {
     draw_epoch_ = 0;
     probe_ = Probe{};
 
-    // the draw side, as EspShow builds it: EffectState(draw_fps, inertia, interlace=inertia), a fresh limiter and dither,
-    // Interpolator(frame_s, 1 / draw_fps)
+    // the draw side, as EspShow builds it: EffectState(draw_fps), a fresh limiter and dither, Interpolator(frame_s,
+    // 1 / draw_fps)
     Buffers& b = *buf_;
     renew(b.effects);
     b.effects.draw_fps = cfg_.draw_fps;
-    b.effects.inertia = cfg_.inertia;
-    b.effects.interlace = cfg_.inertia;
-    b.effects.glow_colour = cfg_.melody_glow_colour;
-    b.effects.spark_width = cfg_.spark_width;
-    b.effects.colour_hits = cfg_.colour_hits;
-    b.effects.clear_hits = cfg_.clear_hits;
     b.dither.reset();
-    b.dither.lock = cfg_.dither_lock;
     renew(b.limiter);
     b.limiter.max_ma = cfg_.max_ma;
     b.limiter.ma_per_led = cfg_.ma_per_led;
@@ -149,19 +140,17 @@ void Core::forward(const float* x, size_t n, int64_t* acc, int64_t& t) {
         acc[kStFeedPitch] += now - t;
         t = now;
     }
-    if (cfg_.wide_hits) {
-        WideHit hit;
-        const WideScratch scratch{buf_->frame, buf_->fft_out, buf_->fft_out};
-        // WideHits.step returns the strongest hit of its samples; over several chunks, the first of the strongest
-        if (wide_.step(x, n, scratch, hit) && (!wide_found_ || hit.strength > wide_hit_.strength)) {
-            wide_hit_ = hit;
-            wide_found_ = true;
-        }
-        if (acc != nullptr) {
-            const int64_t now = clock_();
-            acc[kStFeedWide] += now - t;
-            t = now;
-        }
+    WideHit hit;
+    const WideScratch scratch{buf_->frame, buf_->fft_out, buf_->fft_out};
+    // WideHits.step returns the strongest hit of its samples; over several chunks, the first of the strongest
+    if (wide_.step(x, n, scratch, hit) && (!wide_found_ || hit.strength > wide_hit_.strength)) {
+        wide_hit_ = hit;
+        wide_found_ = true;
+    }
+    if (acc != nullptr) {
+        const int64_t now = clock_();
+        acc[kStFeedWide] += now - t;
+        t = now;
     }
 }
 
@@ -205,7 +194,6 @@ void Core::feed(const float* samples, size_t n) {
     }
     if (timed != nullptr) {  // one record per call: the call's sum in each stage
         for (int s = 0; s < 4; ++s) {
-            if (s == kStFeedWide && !cfg_.wide_hits) continue;
             StageTime& st = profile_.stage[s];
             st.last = acc[s];
             if (acc[s] > st.max) st.max = acc[s];
@@ -245,7 +233,6 @@ void Core::rebase_analysis_clock() {
     onsets_.rebase(kRebaseS);
     tempo_.rebase(kRebaseS);
     kalman_.rebase_time(kRebaseS);
-    blend_.rebase_time(kRebaseS);
 }
 
 void Core::rebase_show_clock() { ++show_epoch_; }
@@ -275,14 +262,8 @@ void Core::analyse(Features& out) {
     if (timed) lt = lap(kStTimbre, lt);
     const bool heard = onset > 0.0f;
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
-    // Listener.step: the blend, then the groove (the Kalman clock's, run inside tempo_.step).
+    // the groove is the Kalman clock's, run inside tempo_.step
     if (timed) lt = lap(kStTempo, lt);
-    int n_beats = 0;
-    float beats[kMaxBeats][3] = {};
-    if (cfg_.beat_blend) {
-        n_beats = blend_.step(tempo_.bpm(), kalman_.state(), tempo_.up(), tempo_.down(), onsets_.now(), beats);
-        if (timed) lt = lap(kStBlend, lt);
-    }
     ticks_.step(spectrum, dt_d);
     if (timed) lt = lap(kStTicks, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
@@ -337,27 +318,17 @@ void Core::analyse(Features& out) {
     f.entrance = entrance_.level;
     f.crash = crash;
     f.perc_share = tf.perc_share;
-    f.key_hue = tf.key_hue;
-    f.tonal = tf.tonal;
     f.centroid = tf.centroid;
     const ColourTurns turns = colour_turns(harmony);
     f.key_turn = turns.key_turn;
     f.key_conf = turns.key_conf;
     f.chord_turn = turns.chord_turn;
-    if (cfg_.beat_blend) {
-        f.n_beats = n_beats;
-        for (int i = 0; i < n_beats; ++i)
-            for (int c = 0; c < 3; ++c) f.beats[i][c] = beats[i][c];
-    }
     f.n_groove = kalman_.n_groove();
     for (int i = 0; i < f.n_groove; ++i)
         for (int c = 0; c < 3; ++c) f.groove[i][c] = kalman_.groove()[i][c];
     f.melody_weight = lead.weight;
     f.melody_note = lead.note;
     f.melody_bend = lead.bend;
-    f.melody_glow = cfg_.melody_glow;
-    f.rainbow = true;
-    f.colour_clock = cfg_.colour_clock;
     if (wide_found_) {  // the hit (WledShow._drawn)
         f.wide = wide_hit_.strength;
         f.n_wide_at = 1 + wide_hit_.n_partials;
@@ -392,7 +363,7 @@ const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
         "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "melody",
-        "contrast",      "features",   "beat blend", "analyse total"};
+        "contrast",      "features",   "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 
@@ -414,9 +385,9 @@ void Core::render(double t, uint8_t* grb) {
         std::memset(grb, 0, static_cast<size_t>(n_leds_) * 3u);
         return;
     }
-    effects::render(drawn_, cfg_.n_virtual, cfg_.mirror, b.effects, b.rgb);
-    output::finish(b.rgb, cfg_.n_virtual, n_leds_, b.gamma_table, cfg_.brightness, cfg_.dither ? &b.dither : nullptr,
-                   b.limiter, 1.0f / static_cast<float>(cfg_.draw_fps), b.work, grb);
+    effects::render(drawn_, cfg_.n_virtual, b.effects, b.rgb);
+    output::finish(b.rgb, cfg_.n_virtual, n_leds_, b.gamma_table, cfg_.brightness, b.dither, b.limiter,
+                   1.0f / static_cast<float>(cfg_.draw_fps), b.work, grb);
 }
 
 }  // namespace prph
