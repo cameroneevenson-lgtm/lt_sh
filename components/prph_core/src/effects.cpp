@@ -702,7 +702,7 @@ bool dir_light(const Features& f, int n, EffectState& s, float* light, float* da
     for (int i = 0; i < n; ++i) any_dark = any_dark || (dark[i] != 0.0f);
     if (f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN) {   // the shadows ride the beat: its spark comes in
         const float lead = (clip01(f.phase) - (1.0f - W::BEAT_LEAD)) * kInvBeatLead;
-        const float bright = W::BEAT_LEVEL * lead * clip01(f.lock);
+        const float bright = W::BEAT_LEVEL * lead * clip01(f.phase_sure);
         if (lead > 0.0f && bright > 0.0f) max_gauss(W::BEAT_FROM * (1.0f - lead), 2.0f * W::TICK_SIGMA, bright, x, n, light);
     }
     return any_dark;

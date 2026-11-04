@@ -44,11 +44,12 @@ struct Features {
     float wide = 0.0f;  // wide_hits: this frame's wideband hit strength (0 = none) ...
     int n_wide_at = 0;
     float wide_at[kMaxWideAt][2] = {};  // ... and where it sparks as (x, strength): the centre first, then its partials
-    float lock = 1.0f;  // the beat clock's lock 0..1 (tempo.Heard.lock): how bright the converging beat spark is
+    float phase_sure = 1.0f;  // the beat clock's phase confidence 0..1 (tempo.Heard.phase_sure): the beat spark's brightness
 };
 
 // The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 27 as
-// of 2026-11-03 (lock added; checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+// of 2026-11-03 (lock added, then renamed phase_sure; checked with dataclasses.fields), less melody_present, which is
+// PC-only (esp_profile.PC_ONLY).
 constexpr int kFeatureFieldCount = 26;
 
 }  // namespace prph

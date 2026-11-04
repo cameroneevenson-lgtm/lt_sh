@@ -18,7 +18,8 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
   against "none is the beat", fixed at 8 candidates a window); `effects` draws the ticks and echoes as collapsing
   Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
-  per pixel), with the strong ticks' converging rings and the beat spark scaled by `Features.lock`.
+  per pixel), with the strong ticks' converging rings and the beat spark scaled by `Features.phase_sure`
+  (the clock's phase confidence).
 - `src/`: library sources plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into

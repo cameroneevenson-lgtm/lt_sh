@@ -124,6 +124,7 @@ void KalmanClock::step(const TempoClockIn& in, TempoClockOut& out) {
     groove_step(in);
     out.phase = s_.phase;
     out.lock = s_.lock;
+    out.phase_sure = s_.phase_sure;
     out.nudge = s_.nudge;
     out.sigma = s_.sigma;
     out.trim = s_.trim;
@@ -306,7 +307,8 @@ void KalmanClock::update_outputs() {
     KalmanState& s = s_;
     const float sig = std::sqrt(std::fmax(s.p00, 0.0f));
     const float cov = clampf((KF_SIGMA_OPEN - sig) / (KF_SIGMA_OPEN - KF_SIGMA_LOCKED), 0.0f, 1.0f);
-    s.lock = cov * cov * (3.0f - 2.0f * cov) * meter_value_of(s.meter);
+    s.phase_sure = cov * cov * (3.0f - 2.0f * cov);
+    s.lock = s.phase_sure * meter_value_of(s.meter);
     s.sigma = sig;
 }
 
@@ -384,7 +386,7 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
     s.has_onset_at = false;
     if (in.bpm <= 0.0f) {
         s.running = false;
-        s.phase = s.lock = s.nudge = s.trim = 0.0f;
+        s.phase = s.lock = s.phase_sure = s.nudge = s.trim = 0.0f;
         s.bpm = 0.0f;
         return;
     }

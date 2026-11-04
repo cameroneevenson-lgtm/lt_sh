@@ -309,7 +309,7 @@ void Core::analyse(Features& out) {
     f.bpm = tempo_.bpm();
     f.confidence = tempo_.confidence();
     f.phase = tempo_.phase();
-    f.lock = tempo_.lock();
+    f.phase_sure = tempo_.phase_sure();
     f.t = static_cast<float>(t);
     f.n_ticks = ticks_.n_ticks();
     for (int i = 0; i < f.n_ticks; ++i) {

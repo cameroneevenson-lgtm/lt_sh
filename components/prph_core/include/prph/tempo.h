@@ -41,10 +41,11 @@ struct TempoClockIn {
     float last_onset;                 // the latest onset's time (-inf before the first)
 };
 
-// What the tracker copies back from a loop clock (TempoTracker.phase, .lock, .nudge, .sigma, .trim).
+// What the tracker copies back from a loop clock (TempoTracker.phase, .lock, .phase_sure, .nudge, .sigma, .trim).
 struct TempoClockOut {
     float phase = 0.0f;
     float lock = 1.0f;
+    float phase_sure = 1.0f;          // the clock's own phase confidence (its sigma alone, no lock meter)
     float nudge = 0.0f;
     float sigma = 0.0f;
     float trim = 0.0f;
@@ -89,7 +90,7 @@ struct TempoState {
     float next_from;                  // the last recompute's now (Python _next = next_from + RECOMPUTE_S; 0 at start)
     float last_onset;
 
-    TempoClockOut clock;              // phase, lock, nudge, sigma, trim as the clock left them
+    TempoClockOut clock;              // phase, lock, phase_sure, nudge, sigma, trim as the clock left them
 
     // diagnostics
     bool recomputed;                  // a recompute ran this frame
@@ -120,6 +121,7 @@ public:
     float confidence() const { return s_.confidence; }
     float phase() const { return s_.clock.phase; }
     float lock() const { return s_.clock.lock; }
+    float phase_sure() const { return s_.clock.phase_sure; }
     float nudge() const { return s_.clock.nudge; }
     float sigma() const { return s_.clock.sigma; }
     float trim() const { return s_.clock.trim; }

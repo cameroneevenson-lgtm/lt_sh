@@ -56,7 +56,7 @@ struct LockMeterState {
 
 struct KalmanState {
     // _LoopClock outputs
-    float phase, lock, sigma, trim, nudge, err;
+    float phase, lock, phase_sure, sigma, trim, nudge, err;   // phase_sure: lock without the meter (sigma alone)
     int n_events;
     ClockEvent events[kMaxClockEvents];
     bool has_onset_at;                // Python onset_at is not None
@@ -114,7 +114,7 @@ public:
     void init();
 
     // One frame: _LoopClock.step(bpm, now, onset_strength, onset_time, last_onset) then GrooveMeter.step(bpm, clock,
-    // onset_strength, now). Writes the tracker's phase, lock, nudge, sigma, trim.
+    // onset_strength, now). Writes the tracker's phase, lock, phase_sure, nudge, sigma, trim.
     void step(const TempoClockIn& in, TempoClockOut& out) override;
 
     // Move every time the clock and the groove hold back by `s` seconds, with TempoTracker::rebase (Core's clock rebase).
