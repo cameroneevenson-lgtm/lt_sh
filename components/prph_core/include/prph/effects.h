@@ -2,7 +2,7 @@
 // shadows drawn at a per-pixel energy, their movement (the beat's alone: lines are lights), the groove's surges, the
 // rainbow, the music's colours (the key and chord, else the sound's brightness), the melody glow and its ring (drawn
 // before the hits), the ticks and echoes as collapsing Dirichlet kernels (their dark lobes taking light from the picture)
-// with the strong ticks' converging rings and the converging beat spark, the wide hits' sparks and their rings, the crash
+// with the converging beat spark, the wide hits' sparks and their rings, the crash
 // flash and the drop's swell, every flash in the picture's own colour.
 // The drawing has no options (2026-11-03: Cameron's look is the only one). See the .cpp for the order-sensitive update
 // order.
@@ -21,7 +21,7 @@
 // PRPH_GLOW_COLOUR (compile-time, default 1; no setting, no Python counterpart): the device's RAM escape hatch. 0 leaves the
 // coloured melody glow out of the build, and with it EffectState's per-pixel trail colour and its blur kernel (about 3.9 kB
 // of Buffers): the glow is then warm white (kWarmGlow in effects.cpp, the PC's colour before 2026-11-03), and everything
-// else, its place, motion and brightness, is unchanged. Parity (G2) runs with 1, as the host builds do; lt_sh builds with 0.
+// else, its place, motion and brightness, is unchanged. Parity (G2) runs with 1, as the host builds and lt_sh do.
 #ifndef PRPH_GLOW_COLOUR
 #define PRPH_GLOW_COLOUR 1
 #endif
@@ -55,10 +55,9 @@ struct Spark {
 };
 
 // One tick or echo drawn as a collapsing Dirichlet kernel (wled_effects.DirHit): where, when it was heard (show time, rebased
-// with the show clock), its own rise filter (inflow, level: TICK_RISE_S into the frame's afterglow; level is the envelope)
-// and its converging ring's brightness (0: none).
+// with the show clock), its own rise filter (inflow, level: TICK_RISE_S into the frame's afterglow; level is the envelope).
 struct DirHit {
-    float at = 0.0f, born = 0.0f, inflow = 0.0f, level = 0.0f, ring = 0.0f;
+    float at = 0.0f, born = 0.0f, inflow = 0.0f, level = 0.0f;
 };
 constexpr int kDirHitsMax = prph::wled_effects::DIR_HITS_MAX;  // hits alive at once; a push past it overwrites the oldest
 
@@ -169,7 +168,7 @@ struct EffectState {
     int dir_rot_n = 0;                // the pixel count the Dirichlet kernel's per-pixel rotation was set for (0: not yet)
     float dir_rot_c = 1.0f, dir_rot_s = 0.0f;   // cos and sin of pi x (one pixel step) / DIR_W
     float glow_out[kMaxPixels] = {};  // the glow as drawn (the stored one is never clipped, and glints are not in it)
-    float ring[kMaxPixels] = {};
+    float ring[kMaxPixels] = {};      // take_back's ring; after it, apply_ticks' beat spark
     float blur_a[kMaxPixels] = {};   // take_back's scratch; after it, apply_ticks' Dirichlet light ...
     float blur_b[kMaxPixels] = {};   // ... and dark
 };

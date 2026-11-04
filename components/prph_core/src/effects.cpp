@@ -527,18 +527,16 @@ inline float rise_gain(float tau) {
 
 // -- Dirichlet ticks ---------------------------------------------------------------------------------------------------
 //
-// wled_effects.step_dir_hits / dir_light / dirichlet_kernel. A hit's age edges (dropped DIR_LIFE_S after its birth, its
-// ring landing RING_S after it) fall on draws at every rate; kTimeEdgeS on both, as the float32 reference
+// wled_effects.step_dir_hits / dir_light / dirichlet_kernel. A hit's age edge (dropped DIR_LIFE_S after its birth; its
+// edge) fall on draws at every rate; kTimeEdgeS on it, as the float32 reference
 // (esp_profile.f32_time_edges sets DIR_EDGE_EPS_S to it). The kernel runs without libm or a divide per pixel: cos u across
 // the pixels by rotation (u steps by pi dx / DIR_W, a constant cached on n), from the pixel nearest the hit both ways (the
 // kernel is sharpest there, so the rotation's drift is least where it matters); cos(j u) by the Chebyshev recurrence;
 // 1 / (2m + 1) from a table. One sin and one cos per hit per frame.
 
 constexpr float kDirLifeEdge = W::DIR_LIFE_S - kTimeEdgeS;   // a hit at least this old is dropped
-constexpr float kRingEdge = W::RING_S + kTimeEdgeS;          // a ring is drawn until this age
 constexpr float kPiOverDirW = kPi / W::DIR_W;
 constexpr float kInvCollapse = 1.0f / W::DIR_COLLAPSE_S;
-constexpr float kInvRingS = 1.0f / W::RING_S;
 constexpr float kInvBeatLead = 1.0f / W::BEAT_LEAD;
 constexpr int kDirTerms = W::DIR_N + 1;                      // S_m up to m = DIR_N + 1 (the blend's upper kernel)
 struct InvOdd {
@@ -552,19 +550,19 @@ constexpr InvOdd kInvOdd{};                                  // 1 / (2m + 1)
 inline DirHit& dir_hit(EffectState& s, int k) { return s.dir_hits[(s.dir_head + k) % kDirHitsMax]; }
 
 // wled_effects._push_hit: a new hit at the end; past DIR_HITS_MAX the oldest is overwritten.
-void push_hit(EffectState& s, float at, float born, float inflow, float ring) {
+void push_hit(EffectState& s, float at, float born, float inflow) {
     if (s.dir_count < kDirHitsMax) {
-        s.dir_hits[(s.dir_head + s.dir_count) % kDirHitsMax] = DirHit{at, born, inflow, 0.0f, ring};
+        s.dir_hits[(s.dir_head + s.dir_count) % kDirHitsMax] = DirHit{at, born, inflow, 0.0f};
         ++s.dir_count;
     } else {
-        s.dir_hits[s.dir_head] = DirHit{at, born, inflow, 0.0f, ring};
+        s.dir_hits[s.dir_head] = DirHit{at, born, inflow, 0.0f};
         s.dir_head = (s.dir_head + 1) % kDirHitsMax;
     }
 }
 
 // The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those
 // DIR_LIFE_S old dropped (born in order, so they are the oldest: a prefix), then this frame's born at f.t: a tick at its
-// tick_focus place with TICK_FLOOR + its strength, dimmed by the calm favour, ringing when RING_STRONG; an echo at its own
+// tick_focus place with TICK_FLOOR + its strength, dimmed by the calm favour; an echo at its own
 // strength. A hit is born with its impulse in its inflow (level 0), so it shows from the next frame.
 void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
     const float tau = s.hit_tau;
@@ -589,10 +587,9 @@ void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
     for (int k = 0; k < nt; ++k) {
         const float strength = f.ticks[k][1];
         const float su = clip01(strength);
-        const float ring = (strength >= W::RING_STRONG) ? W::RING_LEVEL * su * dim : 0.0f;
-        push_hit(s, drawn[k], f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * su) * dim, ring);
+        push_hit(s, drawn[k], f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * su) * dim);
     }
-    for (int k = 0; k < ne; ++k) push_hit(s, f.echoes[k][0], f.t, gain * f.echoes[k][1], 0.0f);
+    for (int k = 0; k < ne; ++k) push_hit(s, f.echoes[k][0], f.t, gain * f.echoes[k][1]);
 }
 
 // One pixel of a hit's kernel: level x the Hann-windowed Dirichlet kernel at cos u = c1, N = lo + fr (fr 0: lo's alone).
@@ -627,12 +624,13 @@ void max_gauss(float c, float sigma, float bright, const float* x, int n, float*
     }
 }
 
-// wled_effects.dir_light: light (>= 0) and dark (<= 0) per pixel at show time f.t: the live hits' kernels (each its
-// envelope x the kernel at its age's N; the positive lobes' brightest, the negative lobes' deepest), the strong ticks'
-// converging rings and the beat spark max-combined into the light. Returns whether any pixel is dark.
-bool dir_light(const Features& f, int n, EffectState& s, float* light, float* dark) {
+// wled_effects.dir_kernels and beat_sparks: light (>= 0) and dark (<= 0) per pixel at show time f.t, the live hits'
+// kernels (each its envelope x the kernel at its age's N; the positive lobes' brightest, the negative lobes' deepest), and
+// apart from them the beat spark in `spark` (the kernels' light is tinted DIR_HIT_SAT, the spark's HIT_SAT). Returns
+// whether any pixel is dark.
+bool dir_light(const Features& f, int n, EffectState& s, float* light, float* dark, float* spark) {
     const float* x = s.x;
-    for (int i = 0; i < n; ++i) light[i] = dark[i] = 0.0f;
+    for (int i = 0; i < n; ++i) light[i] = dark[i] = spark[i] = 0.0f;
     bool any_dark = false;
     if (s.dir_count > 0 && n > 1 && s.dir_rot_n != n) {   // the rotation by one pixel step
         const double step = 3.14159265358979323846 / (static_cast<double>(n - 1) * static_cast<double>(W::DIR_W));
@@ -691,19 +689,12 @@ bool dir_light(const Features& f, int n, EffectState& s, float* light, float* da
                 }
             }
         }
-        if (h.ring > 0.0f && age <= kRingEdge) {   // the strong tick's two sparks converging onto it
-            const float p = pymin(1.0f, pymax(0.0f, age * kInvRingS));
-            const float r = W::RING_FROM * (1.0f - p);
-            const float bright = h.ring * (W::RING_START + (1.0f - W::RING_START) * p);
-            max_gauss(h.at - r, W::TICK_SIGMA, bright, x, n, light);
-            max_gauss(h.at + r, W::TICK_SIGMA, bright, x, n, light);
-        }
     }
     for (int i = 0; i < n; ++i) any_dark = any_dark || (dark[i] != 0.0f);
     if (f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN) {   // the shadows ride the beat: its spark comes in
         const float lead = (clip01(f.phase) - (1.0f - W::BEAT_LEAD)) * kInvBeatLead;
         const float bright = W::BEAT_LEVEL * lead * clip01(f.phase_sure);
-        if (lead > 0.0f && bright > 0.0f) max_gauss(W::BEAT_FROM * (1.0f - lead), 2.0f * W::TICK_SIGMA, bright, x, n, light);
+        if (lead > 0.0f && bright > 0.0f) max_gauss(W::BEAT_FROM * (1.0f - lead), 2.0f * W::TICK_SIGMA, bright, x, n, spark);
     }
     return any_dark;
 }
@@ -771,33 +762,44 @@ void make_kernel(float sigma_px, int& radius, float* kernel) {
     for (int t = 0; t < 2 * radius + 1; ++t) kernel[t] /= sum;
 }
 
-// np.convolve(v, kernel, mode="same"): zero beyond the ends.
-void blur(const float* v, int n, int radius, const float* kernel, float* out) {
-    for (int i = 0; i < n; ++i) {
-        float acc = 0.0f;
-        const int lo = (i - radius > 0) ? i - radius : 0;
-        const int hi = (i + radius < n - 1) ? i + radius : n - 1;
-        for (int j = lo; j <= hi; ++j) acc += v[j] * kernel[j - i + radius];
-        out[i] = acc;
-    }
+// np.convolve(v, kernel, mode="same") at pixel i (zero beyond the ends), v >= 0 and 0 outside [v0, v1]: the window's terms
+// in that stretch, in the full window's order (the ones left out are each a +0, which leaves the sum as it was).
+inline float blur_at(const float* v, int n, int i, int radius, const float* kernel, int v0, int v1) {
+    int lo = (i - radius > 0) ? i - radius : 0;
+    int hi = (i + radius < n - 1) ? i + radius : n - 1;
+    if (lo < v0) lo = v0;
+    if (hi > v1) hi = v1;
+    float acc = 0.0f;
+    for (int j = lo; j <= hi; ++j) acc += v[j] * kernel[j - i + radius];
+    return acc;
 }
 
 // wled_effects._take_back: the picture with the light it is about to get (`added`, the sum over the pixels of that light's
 // channel mean) taken back TICK_CONSERVE times over in a soft ring around `glow`: the glow blurred by the surround kernel
 // less blurred by the core kernel, so it is hollow, nothing taken under the light itself. s.ring, blur_a and blur_b are
-// its scratch.
+// its scratch, written only over the span the ring can reach.
+//
+// Bit for bit the whole strip's, at a cost that follows the glow's span rather than the strip: the ring is computed only
+// from the glow's first lit pixel less the surround radius to its last plus it (beyond, both blurs read only zeros, so the
+// ring is exactly 0, adds exactly 0 to `under` and keeps the pixel as it is), and each blur sums only the lit stretch of its
+// window (the glow is never negative, so a skipped term is a +0 that leaves the sum where it was). The core radius is
+// never wider than the surround's.
 void take_back(float* rgb, const float* glow, int n, float added, const float* surround, int surround_r,
                const float* core, int core_r, EffectState& s) {
-    blur(glow, n, surround_r, surround, s.blur_a);
-    blur(glow, n, core_r, core, s.blur_b);
+    int g0 = 0, g1 = n - 1;  // the glow's first and last lit pixel
+    while (g0 < n && glow[g0] == 0.0f) ++g0;
+    if (g0 == n) return;     // nothing lit: the ring is 0, and so is `under`
+    while (glow[g1] == 0.0f) --g1;
+    const int i0 = (g0 - surround_r > 0) ? g0 - surround_r : 0;
+    const int i1 = (g1 + surround_r < n - 1) ? g1 + surround_r : n - 1;
     float under = 0.0f;  // the picture's light the ring falls on
-    for (int i = 0; i < n; ++i) {
-        s.ring[i] = pymax(0.0f, s.blur_a[i] - s.blur_b[i]);
+    for (int i = i0; i <= i1; ++i) {
+        s.ring[i] = pymax(0.0f, blur_at(glow, n, i, surround_r, surround, g0, g1) - blur_at(glow, n, i, core_r, core, g0, g1));
         under += ((rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]) * kThird) * s.ring[i];
     }
     if (!(under > 1e-9f)) return;
     const float depth = pymin(W::TICK_DIP_MAX, W::TICK_CONSERVE * added / under);
-    for (int i = 0; i < n; ++i) {
+    for (int i = i0; i <= i1; ++i) {
         const float keep = npclip(1.0f - depth * s.ring[i], 0.0f, 1.0f);
         for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep;
     }
@@ -808,10 +810,10 @@ inline float pixel_step(const float* x, int n) { return pymax((n > 1) ? std::fab
 
 // Draw the hits: a ringing crash cymbal flashes the treble end; the wide hits' sparks and glints take their light back from
 // the picture in a soft ring around them; the ticks' and echoes' Dirichlet kernels darken it under their negative lobes; then
-// the brightest of the sparks, the kernels' positive lobes, the strong ticks' rings and the beat spark is added. Every flash
+// the brightest of the sparks, the kernels' positive lobes and the beat spark is added. Every flash
 // is in the picture's colour where it lands (hit_tint). The frame's afterglow (update_hit_tau) is set first, from every hit
 // this frame carries. dir_light runs after take_back (the Python's runs before it: it reads only the hits, which take_back
-// does not touch), so its light and dark can use take_back's scratch, blur_a and blur_b.
+// does not touch), so its light, dark and beat spark can use take_back's scratch, blur_a, blur_b and ring.
 void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s) {
     const float* x = s.x;
     update_hit_tau(f, s);
@@ -850,16 +852,23 @@ void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, Effect
     }
     float* light = s.blur_a;   // take_back is done with its scratch
     float* dark = s.blur_b;
-    if (dir_light(f, n, s, light, dark)) {   // the negative lobes take light from the picture
+    float* spark = s.ring;
+    if (dir_light(f, n, s, light, dark, spark)) {   // the negative lobes take light from the picture
         for (int i = 0; i < n; ++i) {
             const float keep = npclip(1.0f + W::DIR_DARK * dark[i], 0.0f, 1.0f);
             for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep;
         }
     }
+    constexpr float kDirSat = W::DIR_HIT_SAT / W::HIT_SAT;
     for (int i = 0; i < n; ++i) {
-        const float lit = npmax(glow[i], npmin(light[i], 1.0f));   // the brighter, never the sum
+        const float kernel = npmin(light[i], 1.0f);
+        const float lit = npmax(glow[i], npmin(npmax(light[i], spark[i]), 1.0f));   // the brighter, never the sum
         if (lit == 0.0f) continue;   // adds nothing (the Python adds 0 x tint, or nothing when no pixel is lit)
         hit_tint(s, i, tint);
+        if (kernel > 0.0f) {   // the kernels' share of the light in DIR_HIT_SAT: hsv(h, s, 1) is 1 - s g(h) (dir_tint)
+            const float share = kernel / lit;
+            for (int ch = 0; ch < 3; ++ch) tint[ch] = tint[ch] + share * ((1.0f - kDirSat * (1.0f - tint[ch])) - tint[ch]);
+        }
         const float g = W::CLEAR_TICK_GAIN * lit;
         for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] + g * tint[ch];
     }
@@ -874,7 +883,7 @@ inline void hue_sat_value(float r, float g, float b, float& h, float& sat, float
     float h6;
     if (mx == r) {
         h6 = (g - b) / safe;
-        h6 = h6 - 6.0f * std::floor(h6 / 6.0f);  // % 6.0
+        h6 = h6 - 6.0f * fast_floor(h6 / 6.0f);  // % 6.0
     } else if (mx == g) {
         h6 = (b - r) / safe + 2.0f;
     } else {
@@ -886,17 +895,30 @@ inline void hue_sat_value(float r, float g, float b, float& h, float& sat, float
 }
 
 // The coloured glow's colour at full value: the hue of the picture around a pixel (each channel blurred with sigma
-// max(1, 0.06 n) px) turned by lean * MELODY_GLOW_LEAN_HUE, saturation at least MELODY_GLOW_SAT_MIN. glow_colours_begin blurs
-// the picture into the scratch (apply_ticks is over, so ring, blur_b and glow_out are free; blur_a holds a channel), then
-// GlowColours::at gives a pixel's colour.
+// max(1, 0.06 n) px) turned by lean * MELODY_GLOW_LEAN_HUE, saturation at least MELODY_GLOW_SAT_MIN. glow_colours_begin
+// sets up what the strip shares (the kernel, the strip's mean hue, the lean's turn); GlowColours::at gives a pixel's colour,
+// its three channels blurred over that pixel's window alone (the sums the whole strip's blur makes there, in its order), so
+// only the pixels the glow lights pay for a blur and an HSV conversion. `rgb` must not change between begin and the last at.
 struct GlowColours {
-    const float* chan[3];
+    const float* rgb;
+    int n;
+    int radius;
+    const float* kernel;
     float mh, ms;
     bool mean_ok;
     float turn;
     void at(int i, float* out) const {
+        const int lo = (i - radius > 0) ? i - radius : 0;
+        const int hi = (i + radius < n - 1) ? i + radius : n - 1;
+        float near[3] = {0.0f, 0.0f, 0.0f};
+        for (int j = lo; j <= hi; ++j) {
+            const float k = kernel[j - i + radius];
+            near[0] += rgb[3 * j] * k;
+            near[1] += rgb[3 * j + 1] * k;
+            near[2] += rgb[3 * j + 2] * k;
+        }
         float h, sat, v;
-        hue_sat_value(chan[0][i], chan[1][i], chan[2][i], h, sat, v);
+        hue_sat_value(near[0], near[1], near[2], h, sat, v);
         if (v < 0.02f || sat < 0.08f) {  // nothing coloured near: the strip's own mean hue (amber if that is dull too)
             h = mean_ok ? mh : 0.1f;
             sat = mean_ok ? ms : 0.0f;
@@ -912,17 +934,15 @@ GlowColours glow_colours_begin(const float* rgb, int n, float lean, EffectState&
         s.glow_kernel_n = n;
     }
     GlowColours g;
-    float* chan[3] = {s.ring, s.blur_b, s.glow_out};
+    g.rgb = rgb;
+    g.n = n;
+    g.radius = s.glow_kernel_r;
+    g.kernel = s.glow_kernel;
     float mean[3] = {0.0f, 0.0f, 0.0f};
-    for (int c = 0; c < 3; ++c) {
-        for (int i = 0; i < n; ++i) {
-            s.blur_a[i] = rgb[3 * i + c];
-            mean[c] += rgb[3 * i + c];
-        }
-        blur(s.blur_a, n, s.glow_kernel_r, s.glow_kernel, chan[c]);
-        mean[c] /= static_cast<float>(n);
-        g.chan[c] = chan[c];
+    for (int i = 0; i < n; ++i) {
+        for (int c = 0; c < 3; ++c) mean[c] += rgb[3 * i + c];
     }
+    for (int c = 0; c < 3; ++c) mean[c] /= static_cast<float>(n);
     float mv;
     hue_sat_value(mean[0], mean[1], mean[2], g.mh, g.ms, mv);
     g.mean_ok = mv > 0.01f && g.ms >= 0.08f;
@@ -984,8 +1004,7 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
     // a shorter smear in a dense fill (last frame's hit_tau)
     const float decay = std::exp(-dt / (W::MELODY_GLOW_TAIL_S * s.hit_tau / W::TICK_TAU_S));
     for (int i = 0; i < n; ++i) {
-        glow[i] *= decay;
-        if (glow[i] < kGlowFlush) glow[i] = 0.0f;
+        glow[i] = pymax((glow[i] + W::MELODY_GLOW_FLOOR) * decay - W::MELODY_GLOW_FLOOR, 0.0f);  // trail ends at the floor
     }
     const float lead = smoothstep(ramp(finite(f.melody_weight), W::MELODY_LEAD_FROM, W::MELODY_LEAD_FULL));
     // The glow's gate is max(lead, MELODY_PRESENT_FLOOR * present); Features.melody_present is PC-only (the device has no
@@ -1016,14 +1035,40 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         }
         const GlowColours fresh = glow_colours_begin(rgb, n, lean, s);
 #endif
-        for (int i = 0; i < n; ++i) {
+        // The new glow is cut where it falls to the trail's floor F (0 below F, itself from 2F, 2 (lit - F) between, as the
+        // Python), so it lights only the pixels within `reach` of its path, sigma sqrt(2 ln(amp / F)) (amp its peak): the
+        // loop runs over those (and a pixel either side, so float32 rounding of the bound never drops one), not the strip.
+        const float amp = W::MELODY_GLOW_LEVEL * gate * bright;
+        int i0 = 0, i1 = -1;
+        if (amp > W::MELODY_GLOW_FLOOR) {
+            const float reach = W::MELODY_GLOW_SIGMA * std::sqrt(2.0f * std::log(amp / W::MELODY_GLOW_FLOOR));
+            if (n > 1) {
+                const float last = static_cast<float>(n - 1);
+                i0 = static_cast<int>(fast_floor(npclip((lo - reach) * last, -2.0f, last + 2.0f))) - 1;
+                i1 = static_cast<int>(-fast_floor(-npclip((hi + reach) * last, -2.0f, last + 2.0f))) + 1;
+                if (i0 < 0) i0 = 0;
+                if (i1 > n - 1) i1 = n - 1;
+            } else {
+                i1 = 0;
+            }
+        }
+        for (int i = i0; i <= i1; ++i) {
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
             const float d = off * kInvMelodyGlowSigma;
             float lit = 0.0f;
-            if (d * d <= 100.0f) lit = W::MELODY_GLOW_LEVEL * gate * bright * gauss(d * d);
+            if (d * d <= 100.0f) lit = amp * gauss(d * d);
+            if (!(lit >= 2.0f * W::MELODY_GLOW_FLOOR)) lit = pymax(0.0f, 2.0f * (lit - W::MELODY_GLOW_FLOOR));
 #if PRPH_GLOW_COLOUR
-            if (lit >= glow[i]) {  // each pixel of the trail keeps the colour it was lit in
-                fresh.at(i, s.glow_rgb + 3 * i);
+            // each pixel of the trail keeps the colour it was lit in; one where both are 0 draws nothing, and gets its
+            // colour the frame it is lit, so only the pixels the glow lights now pay for one. The light the trail had
+            // there keeps its colour and the new glow's excess comes in the fresh one (the mix weighted by light), so the
+            // colour is continuous where the two cross
+            if (lit >= glow[i] && lit > 0.0f) {
+                float c[3];
+                fresh.at(i, c);
+                float* kept = s.glow_rgb + 3 * i;
+                const float keep = glow[i] / lit;
+                for (int ch = 0; ch < 3; ++ch) kept[ch] = keep * kept[ch] + (1.0f - keep) * c[ch];
             }
 #endif
             glow[i] = npmax(glow[i], lit);

@@ -7,13 +7,19 @@
 //   each time the show starts (IDLE_SHOW entered):  core.restart()   -- a fresh show, as the Python's `_ears()`: every
 //               analyser, the clocks, the effect state, the dither, the limiter and the interpolator; show time 0
 //   analysis task, per hop of hop() samples (cfg.sample_rate / cfg.analysis_hz: 441 at 50 Hz, 882 at 25 Hz):
-//               core.feed(mic samples as -1..1 floats, n)   -- any chunking; times cfg.gain
+//               core.feed(mic samples as -1..1 floats, n)   -- any chunking; times cfg.gain into the FFT analysers, raw
+//                                                              into the resonator bank (its readout carries the gain)
 //               core.analyse(f)                             -- one analysis step on what was fed
 //               { lock } core.push(f) { unlock }            -- hand it to the draw side
 //   draw task, per frame:
 //               { lock } core.render(t, grb) { unlock }     -- t = seconds since restart() (draw k at k / draw_fps), grb =
 //               n_leds() x 3 bytes in G R B wire order (output 0's pixels first, then output 1's); two buffers let one
 //               transmit while the next is drawn
+//
+// The resonator bank (docs/RESONATOR_PLAN.md, M1: the dual path): Core runs prph::Resonators beside the FFTs, fed in feed()
+// (kStFeedBank) and read once per analysis (kStBankRead) into spectrum(); nothing reads it yet, so the Features and the
+// frames are what they were without it. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
+// while the bank keeps running on the room, from the hop after the gate's decision as for the FFTs' zeroed input.
 //
 // Threading: feed and analyse touch only the analysis state (Core's members and Buffers' FFT scratch); push and render
 // touch only the draw state (the interpolator, Buffers' effect state, dither, limiter, rgb). One lock around push and
@@ -60,6 +66,7 @@
 #include "prph/mood.h"
 #include "prph/onset.h"
 #include "prph/pitch.h"
+#include "prph/resonator.h"
 #include "prph/tempo.h"
 #include "prph/ticks.h"
 #include "prph/timbre.h"
@@ -81,10 +88,12 @@ enum Stage : int {
     kStFeedAnalyzer,    // feed: Analyzer.feed
     kStFeedPitch,       // feed: PitchSpectrum.feed
     kStFeedWide,        // feed: WideHits.step
+    kStFeedBank,        // feed: Resonators.feed (the bank, on the raw samples)
     kStFeedCopy,        // feed: the gate's ring copy and the gain
     kStFeedTotal,       // feed: the whole call
     kStGate,            // analyse: the analysis-clock rebase check and the silence gate's FFT
     kStAnalyzer,        // analyse: Analyzer.step
+    kStBankRead,        // analyse: Resonators.read (and the gate's zeroing of it)
     kStOnsets,
     kStTimbre,
     kStTempo,           // TempoTracker.step
@@ -99,6 +108,7 @@ enum Stage : int {
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
 };
+constexpr int kFeedStages = kStFeedTotal;   // the feed stages summed chunk by chunk (kStFeedAnalyzer .. kStFeedCopy)
 
 struct StageTime {
     int64_t last = 0, max = 0, sum = 0, count = 0;     // the clock's microseconds
@@ -158,6 +168,9 @@ public:
     int64_t analyses() const { return analyses_; }          // since restart()
     const Config& config() const { return cfg_; }
     const Probe& probe() const { return probe_; }           // the latest analysis's extras
+    // the bank's latest readout (nothing reads it yet); its sub-blocks stay in the bank, valid until the next feed()
+    const ResSpectrum& spectrum() const { return spec_; }
+    const Resonators& bank() const { return bank_; }
     bool gate_open() const { return gate_open_; }
     float gate_db() const { return gate_db_; }              // the latest hop's power over the room floor, dB
     float analysis_clock() const { return onsets_.now(); }  // the onset clock the tracker reads (rebased, see above)
@@ -168,7 +181,7 @@ public:
 
 private:
     void gate_measure();
-    void forward(const float* samples, size_t n, int64_t* acc, int64_t& t);
+    void forward(const float* raw, const float* samples, size_t n, int64_t* acc, int64_t& t);
     int64_t lap(Stage s, int64_t since);
 
     Config cfg_;
@@ -196,8 +209,10 @@ private:
     bool wide_found_ = false;   // the strongest wide hit since the last analysis
     WideHit wide_hit_{};
     Contrast contrast_;
+    Resonators bank_;           // the resonator bank (the dual path: read every analysis, read by nothing yet)
+    ResSpectrum spec_{};
 
-    // the mic curve at each spectrum's bins (unity: nullptr)
+    // the mic curve at each spectrum's bins (unity: nullptr); the bank keeps its own in its readout
     float curve1024_[kAnalyzerBins];
     float curve2048_[kPitchBins];
     float curve512_[kWideBins];

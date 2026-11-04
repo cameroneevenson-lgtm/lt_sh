@@ -122,6 +122,10 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "wide", x.wide);
     put_rows(f, "wide_at", &x.wide_at[0][0], x.n_wide_at, 2);
     put_f(f, "phase_sure", x.phase_sure);
+    put_f(f, "cross_bpm", x.cross_bpm);
+    put_f(f, "cross_phase", x.cross_phase);
+    put_f(f, "cross_sure", x.cross_sure);
+    put_f(f, "cross_x", x.cross_x);
     // the extras (esp_profile.EXTRAS)
     put_f(f, "flux", p.flux);
     put_f(f, "rise", p.rise);

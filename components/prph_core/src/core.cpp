@@ -57,6 +57,17 @@ bool Core::init(const Config& cfg, Buffers& buf) {
         build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kWideWindow, cfg.sample_rate,
                              curve512_);
     }
+    // the bank (its design checks the rate); the curve at its bin centres and the gain go into its readout
+    if (!bank_.init(rate, nullptr, cfg.gain)) {
+        buf_ = nullptr;
+        return false;
+    }
+    if (cfg.mic_curve) {
+        float curve[kResMaxBins];  // the bin centres, then (in place: element by element) the curve at them
+        for (int k = 0; k < bank_.n_bins(); ++k) curve[k] = res_bin_hz(k);
+        mic_curve_at(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, curve, bank_.n_bins(), curve);
+        bank_.set_readout(curve, cfg.gain);
+    }
 
     // The silence gate's floor: MIC_FLOOR_DB is the averaged power per band of a 4096-point Hann spectrum normalised so a
     // full-scale sine reads 0 dB (tools/mic_calibrate.py band_power_db). Noise reads 4096 / 1024 = 4 times that per bin
@@ -100,6 +111,8 @@ void Core::restart() {
     wide_.set_curve(cfg_.mic_curve ? curve512_ : nullptr);
     wide_found_ = false;
     contrast_.init(rate);
+    bank_.restart();
+    spec_ = ResSpectrum{};
 
     std::memset(gate_buf_, 0, sizeof gate_buf_);
     gate_head_ = 0;
@@ -125,9 +138,10 @@ void Core::restart() {
     renew(interp_, frame_s, 1.0f / static_cast<float>(cfg_.draw_fps));
 }
 
-// The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the wide hits step as they come.
-// With a clock, `acc` (feed's four stage sums) takes each analyser's time and `t` is the last clock reading.
-void Core::forward(const float* x, size_t n, int64_t* acc, int64_t& t) {
+// The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the wide hits step as they come;
+// the raw samples into the bank. With a clock, `acc` (feed's kFeedStages sums) takes each one's time and `t` is the last
+// clock reading.
+void Core::forward(const float* raw, const float* x, size_t n, int64_t* acc, int64_t& t) {
     analyzer_.feed(x, n);
     if (acc != nullptr) {
         const int64_t now = clock_();
@@ -152,6 +166,12 @@ void Core::forward(const float* x, size_t n, int64_t* acc, int64_t& t) {
         acc[kStFeedWide] += now - t;
         t = now;
     }
+    bank_.feed(raw, n);
+    if (acc != nullptr) {
+        const int64_t now = clock_();
+        acc[kStFeedBank] += now - t;
+        t = now;
+    }
 }
 
 // One timed stage: the clock's microseconds since `since` go into the stage's numbers; returns the new reading.
@@ -170,7 +190,7 @@ void Core::feed(const float* samples, size_t n) {
     if (buf_ == nullptr) return;
     const int64_t start = clock_ != nullptr ? clock_() : 0;
     int64_t t = clock_ != nullptr ? clock_() : 0;
-    int64_t acc[4] = {0, 0, 0, 0};
+    int64_t acc[kFeedStages] = {};
     int64_t* const timed = clock_ != nullptr ? acc : nullptr;
     float block[kFeedChunk];
     while (n > 0) {
@@ -188,12 +208,12 @@ void Core::feed(const float* samples, size_t n) {
             acc[kStFeedCopy] += now - t;
             t = now;
         }
-        forward(block, take, timed, t);
+        forward(samples, block, take, timed, t);
         samples += take;
         n -= take;
     }
     if (timed != nullptr) {  // one record per call: the call's sum in each stage
-        for (int s = 0; s < 4; ++s) {
+        for (int s = 0; s < kFeedStages; ++s) {
             StageTime& st = profile_.stage[s];
             st.last = acc[s];
             if (acc[s] > st.max) st.max = acc[s];
@@ -245,6 +265,7 @@ void Core::analyse(Features& out) {
     const int64_t start = timed ? clock_() : 0;
     int64_t lt = timed ? clock_() : 0;
     if (onsets_.now() >= 2.0f * kRebaseS) rebase_analysis_clock();
+    const bool fed_open = !cfg_.silence_gate || gate_open_;  // the gate as this hop was fed
     if (cfg_.silence_gate) gate_measure();
     if (timed) lt = lap(kStGate, lt);
 
@@ -254,6 +275,18 @@ void Core::analyse(Features& out) {
     const float* spectrum = analyzer_.spectrum();
     const float rms_db = analyzer_.rms_db();
     if (timed) lt = lap(kStAnalyzer, lt);
+    bank_.read(spec_);  // the dual path: read every analysis, read by nothing yet
+    if (!fed_open) {    // behind a closed gate: a silent readout, the bank still running on the room
+        for (int k = 0; k < kResBins; ++k) {
+            spec_.mag[k] = 0.0f;
+            spec_.ifreq[k] = kNaN;
+        }
+        for (int k = 0; k < spec_.n_air; ++k) spec_.air[k] = 0.0f;
+        for (int s = 0; s < spec_.n_sub; ++s)
+            for (float& v : spec_.sub[s]) v = 0.0f;
+        spec_.rms_db = -180.0f;
+    }
+    if (timed) lt = lap(kStBankRead, lt);
 
     const float onset = onsets_.step(spectrum, dt_d);
     if (timed) lt = lap(kStOnsets, lt);
@@ -310,6 +343,11 @@ void Core::analyse(Features& out) {
     f.confidence = tempo_.confidence();
     f.phase = tempo_.phase();
     f.phase_sure = tempo_.phase_sure();
+    // the cross layer (polyrhythm.PolyMeter): none is ever confirmed yet, so its idle values (the port is W4's)
+    f.cross_bpm = 0.0f;
+    f.cross_phase = 0.0f;
+    f.cross_sure = 0.0f;
+    f.cross_x = 0.5f;
     f.t = static_cast<float>(t);
     f.n_ticks = ticks_.n_ticks();
     for (int i = 0; i < f.n_ticks; ++i) {
@@ -362,9 +400,9 @@ void Core::analyse(Features& out) {
 
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
-        "feed analyzer", "feed pitch", "feed wide", "feed copy", "feed total", "gate",     "analyzer", "onsets",
-        "timbre",        "tempo",      "ticks",     "harmony",   "entrance+mood", "crash", "pitch fft", "melody",
-        "contrast",      "features",   "analyse total"};
+        "feed analyzer", "feed pitch", "feed wide", "feed bank", "feed copy", "feed total",    "gate",
+        "analyzer",      "bank read",  "onsets",    "timbre",    "tempo",     "ticks",         "harmony",
+        "entrance+mood", "crash",      "pitch fft", "melody",    "contrast",  "features",      "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

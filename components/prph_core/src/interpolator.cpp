@@ -20,6 +20,15 @@ float lerp(float prev, float cur, float u) { return cur + (prev - cur) * (1.0f -
 constexpr float kUSnap = 4e-3f;
 constexpr float kPhaseHold = 1.0f - 0x1p-24f;  // interpolator.PHASE_HOLD: the run-on phase stops just short of the beat
 
+// interpolator.PHASE_OF's rule for one phase: `since` seconds on at `bpm`, held at kPhaseHold short of the next beat (or
+// where it is, if already past that); unchanged while the tempo is unknown.
+float run_on(float phase, float bpm, float since) {
+    const float beats = bpm > 0.0f ? bpm / 60.0f * since : 0.0f;
+    if (beats == 0.0f) return phase;
+    const float ran = phase + beats;
+    return ran < 1.0f ? ran : (phase > kPhaseHold ? phase : kPhaseHold);
+}
+
 }  // namespace
 
 Interpolator::Interpolator(float analysis_s, float draw_s) : analysis_s_(analysis_s), draw_s_(draw_s) {}
@@ -54,15 +63,13 @@ bool Interpolator::at(float t, Features& out) {
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
+        r.cross_x = lerp(prev_.cross_x, cur_.cross_x, u);
     }
     if (since > 0.0f) {
-        // PHASE: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until
-        // an analysis has crossed it.
-        const float beats = cur_.bpm > 0.0f ? cur_.bpm / 60.0f * since : 0.0f;
-        if (beats != 0.0f) {
-            const float ran = cur_.phase + beats;
-            r.phase = ran < 1.0f ? ran : (cur_.phase > kPhaseHold ? cur_.phase : kPhaseHold);
-        }
+        // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until
+        // an analysis has crossed it; the cross layer's phase the same at the cross tempo.
+        r.phase = run_on(cur_.phase, cur_.bpm, since);
+        r.cross_phase = run_on(cur_.cross_phase, cur_.cross_bpm, since);
         // GROOVE: each entry's place runs on at its entry's tempo, wrapped at GROOVE_BEATS.
         for (int i = 0; i < cur_.n_groove; ++i) {
             const float bpm = cur_.groove[i][0];

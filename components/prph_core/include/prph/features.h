@@ -45,11 +45,15 @@ struct Features {
     int n_wide_at = 0;
     float wide_at[kMaxWideAt][2] = {};  // ... and where it sparks as (x, strength): the centre first, then its partials
     float phase_sure = 1.0f;  // the beat clock's phase confidence 0..1 (tempo.Heard.phase_sure): the beat spark's brightness
+    float cross_bpm = 0.0f;    // polyrhythm: the cross layer's beats a minute (0 = none): the second pulse's cadence ...
+    float cross_phase = 0.0f;  // ... 0..1 within the cross beat (runs on at cross_bpm between analyses, held short of it) ...
+    float cross_sure = 0.0f;   // ... how sure the layer is, 0..1: the second pulse's brightness ...
+    float cross_x = 0.5f;      // ... and where it plays along the strip, 0..1
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 27 as
-// of 2026-11-03 (lock added, then renamed phase_sure; checked with dataclasses.fields), less melody_present, which is
-// PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 26;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 31 as
+// of 2026-11-04 (lock added, then renamed phase_sure; the four cross_* fields; checked with dataclasses.fields), less
+// melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 30;
 
 }  // namespace prph

@@ -14,11 +14,13 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 - `include/prph/`: `core.h` (the firmware's API: init, restart, feed/analyse/push per hop, render per draw; its
   header says how to call it), `buffers.h`, `config.h`, `features.h` (POD mirror of `wled_types.Features`), one header
   per ported module (analyzer, onset, tempo, kalman, mood, ticks, timbre, harmony, crash_contrast, pitch, wide_hits,
-  effects, inertia, interpolator, output), `fft.h` (own radix-2 real FFT, 512, 1024 and 2048).
+  effects, inertia, interpolator, output, resonator), `fft.h` (own radix-2 real FFT, 512, 1024 and 2048).
+  `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md): `Core` runs it beside the FFTs and reads it each
+  analysis, and nothing reads it yet (the plan's dual path, M1-M6).
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
   against "none is the beat", fixed at 8 candidates a window); `effects` draws the ticks and echoes as collapsing
   Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
-  per pixel), with the strong ticks' converging rings and the beat spark scaled by `Features.phase_sure`
+  per pixel), with the beat spark scaled by `Features.phase_sure`
   (the clock's phase confidence).
 - `src/`: library sources plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
@@ -28,11 +30,11 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 ## The look
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat
 clock (the only clock, EPDA association) and the groove, the rainbow, the music's colours, the melody glow, the interlaced
-and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, converging rings, the beat spark), the
+and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, the beat spark), the
 wide hits, and the locked dither in the output stage. `Config` keeps only the
 installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the timbre bands, the
 silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
-picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 0 (its static DRAM is full), every parity run with 1.
+picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 1 (since 2026-11-04), as every parity run does.
 
 ## Build and test (local, no CI)
     python tools/build_core.py [--clean] [--contract off|on|fast] [--no-smoke] [--no-long] [--no-g2] [--jobs N]
