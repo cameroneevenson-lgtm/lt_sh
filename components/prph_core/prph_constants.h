@@ -67,7 +67,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 178 constants
+// ---- tempo (prph_strk/tempo.py): 179 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -146,8 +146,9 @@ constexpr float W_DENSITY = 0.4f;
 constexpr float W_LOUD = 0.35f;
 constexpr float W_HEAVY = 0.4f;
 constexpr float HEAVY_PERC_FULL = 0.35f;
-constexpr float BREADTH_RISE = 0.5f;
-constexpr float BREADTH_FULL = 0.15f;
+constexpr float BREADTH_RISE = 0.6f;
+constexpr float BREADTH_LO_HZ = 100.0f;
+constexpr float BREADTH_FULL = 0.05f;
 constexpr float BREADTH_AVG_RATE = 0.15f;
 constexpr float DENSITY_KNEE = 1.5f;
 constexpr float UNSURE_MOOD_CAP = 0.35f;
@@ -267,7 +268,7 @@ inline constexpr float TICK_BANDS[3][2] = {
 inline constexpr int TICK_SPLIT[3] = {4, 16, 16};
 constexpr float TICK_CROSSTALK = 0.2f;
 constexpr float TICK_RATIO = 1.5f;
-constexpr float TICK_FLOOR = 0.08f;
+constexpr float TICK_FLOOR = 0.3f;
 constexpr float TICK_SPAN_S = 0.5f;
 constexpr double TICK_SPAN_S_F64 = 0.5;
 constexpr float TICK_JITTER = 4.0f;
@@ -275,9 +276,9 @@ constexpr float TICK_GAP_S = 0.06f;
 constexpr double TICK_GAP_S_F64 = 0.06;
 constexpr float TICK_PEAK_TAU_S = 10.0f;
 constexpr float TICK_MIN_SPAN = 1.0f;
-constexpr float TICK_MIN_STRENGTH = 0.2f;
+constexpr float TICK_MIN_STRENGTH = 0.1f;
 constexpr float TICK_MASK = 0.05f;
-constexpr float TICK_GROUP_SHARE = 0.25f;
+constexpr float TICK_GROUP_SHARE = 0.5f;
 constexpr int TICK_REACH = 5;
 }  // namespace prph::tempo
 
@@ -425,13 +426,12 @@ constexpr int COLOUR_REACH_FIFTHS = 3;
 // skipped SILENT: an object (Harmony(...)), not data
 }  // namespace prph::harmony
 
-// ---- melody (prph_strk/melody.py): 32 constants
+// ---- melody (prph_strk/melody.py): 35 constants
 namespace prph::melody {
 constexpr bool MELODY = false;
-constexpr int MEL_WINDOW = 4096;
 constexpr float MEL_LO_HZ = 150.0f;
 constexpr float MEL_HI_HZ = 1000.0f;
-constexpr int MEL_GRID = 10;
+constexpr int MEL_GRID = 2;
 // melody.MEL_PARTIALS: tuple of 8 floats
 inline constexpr float MEL_PARTIALS[8] = {1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f, 0.4f, 0.3f};
 // melody.MEL_KIN: tuple of 13 floats
@@ -439,13 +439,18 @@ inline constexpr float MEL_KIN[13] = {
     0.0f, 12.0f, -12.0f, 19.0f, -19.0f, 24.0f, -24.0f, 28.0f,
     -28.0f, 7.0f, -7.0f, 5.0f, -5.0f,
 };
-constexpr float MEL_KIN_SPAN = 0.7f;
+constexpr float MEL_KIN_SPAN = 1.2f;
 constexpr float MEL_RIVAL_FULL = 0.4f;
 constexpr float MEL_RIVAL_NONE = 0.65f;
 constexpr float MEL_FLOOR_DB = -45.0f;
+constexpr int MEL_IF_PARTIALS = 4;
+constexpr float MEL_IF_REACH = 1.0f;
 constexpr float MEL_NEAR = 2.0f;
 constexpr float MEL_STICK = 0.7f;
 constexpr float MEL_ODD_SHARE = 0.5f;
+// melody.MEL_SUB: tuple of 2 ints
+inline constexpr int MEL_SUB[2] = {12, 19};
+constexpr float MEL_SUB_SHARE = 1.5f;
 constexpr float MEL_OCTAVE_SHARE = 0.5f;
 constexpr float MEL_JOIN = 0.8f;
 constexpr float MEL_HOLD_S = 0.06f;

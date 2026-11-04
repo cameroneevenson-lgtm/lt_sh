@@ -16,7 +16,7 @@ namespace {
 
 static_assert(kMaxGroove >= kGrooveMaxPlaces, "Features.groove must hold every groove place");
 static_assert(kMaxTicks >= kTicksMaxBands, "Features.ticks must hold one tick per band");
-static_assert(kAnalyzerWindow <= 2 * kBins2048 && kPitchWindow <= 2 * kBins2048, "the in-place FFTs run in Buffers.fft_out");
+static_assert(kAnalyzerWindow <= 2 * kBins2048, "the in-place FFTs run in Buffers.fft_out");
 static_assert(kWideWindow <= static_cast<int>(sizeof(Buffers::frame) / sizeof(float)), "Buffers.frame holds the wide window");
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
@@ -52,8 +52,6 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     if (cfg.mic_curve) {
         build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kAnalyzerWindow, cfg.sample_rate,
                              curve1024_);
-        build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kPitchWindow, cfg.sample_rate,
-                             curve2048_);
         build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kWideWindow, cfg.sample_rate,
                              curve512_);
     }
@@ -99,14 +97,12 @@ void Core::restart() {
     timbre_out_ = TimbreFrame{};
     kalman_.init();
     tempo_.init(&kalman_);
-    ticks_.init(rate);
+    ticks_.init();
     harmony_.init();
     renew(entrance_);
     renew(mood_);
     crash_.init(rate);
-    pitch_.init();
-    pitch_.set_curve(cfg_.mic_curve ? curve2048_ : nullptr);
-    melody_.init(rate, frame_s);
+    melody_.init(frame_s);
     wide_.init(rate);
     wide_.set_curve(cfg_.mic_curve ? curve512_ : nullptr);
     wide_found_ = false;
@@ -146,12 +142,6 @@ void Core::forward(const float* raw, const float* x, size_t n, int64_t* acc, int
     if (acc != nullptr) {
         const int64_t now = clock_();
         acc[kStFeedAnalyzer] += now - t;
-        t = now;
-    }
-    pitch_.feed(x, n);
-    if (acc != nullptr) {
-        const int64_t now = clock_();
-        acc[kStFeedPitch] += now - t;
         t = now;
     }
     WideHit hit;
@@ -275,7 +265,7 @@ void Core::analyse(Features& out) {
     const float* spectrum = analyzer_.spectrum();
     const float rms_db = analyzer_.rms_db();
     if (timed) lt = lap(kStAnalyzer, lt);
-    bank_.read(spec_);  // the dual path: read every analysis, read by nothing yet
+    bank_.read(spec_);  // the dual path: read every analysis (by the melody, M2; the rest still read the FFTs)
     if (!fed_open) {    // behind a closed gate: a silent readout, the bank still running on the room
         for (int k = 0; k < kResBins; ++k) {
             spec_.mag[k] = 0.0f;
@@ -297,7 +287,7 @@ void Core::analyse(Features& out) {
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
     // the groove is the Kalman clock's, run inside tempo_.step
     if (timed) lt = lap(kStTempo, lt);
-    ticks_.step(spectrum, dt_d);
+    ticks_.step(spec_.mag, dt_d);
     if (timed) lt = lap(kStTicks, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
     static const float kNoChroma[12] = {};
@@ -314,11 +304,8 @@ void Core::analyse(Features& out) {
     const float crash = crash_.step(spectrum, dt);
     if (timed) lt = lap(kStCrash, lt);
 
-    // the melody on the 2048-point pitch spectrum; the wide hits stepped as the samples came
-    const PitchScratch pscratch{buf_->fft_out, buf_->fft_out, buf_->fft_out};  // in place
-    pitch_.step(pscratch);
-    if (timed) lt = lap(kStPitch, lt);
-    const Lead lead = melody_.step(pitch_, dt);
+    // the melody on the bank's readout; the wide hits stepped as the samples came
+    const Lead lead = melody_.step(spec_, dt);
     if (timed) lt = lap(kStMelody, lt);
     contrast_.step(spectrum, rms_db, dt);
     if (timed) lt = lap(kStContrast, lt);
@@ -400,9 +387,9 @@ void Core::analyse(Features& out) {
 
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
-        "feed analyzer", "feed pitch", "feed wide", "feed bank", "feed copy", "feed total",    "gate",
-        "analyzer",      "bank read",  "onsets",    "timbre",    "tempo",     "ticks",         "harmony",
-        "entrance+mood", "crash",      "pitch fft", "melody",    "contrast",  "features",      "analyse total"};
+        "feed analyzer", "feed wide", "feed bank", "feed copy", "feed total", "gate",     "analyzer",
+        "bank read",     "onsets",    "timbre",    "tempo",     "ticks",      "harmony",  "entrance+mood",
+        "crash",         "melody",    "contrast",  "features",  "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

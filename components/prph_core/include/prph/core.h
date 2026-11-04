@@ -17,8 +17,8 @@
 //               transmit while the next is drawn
 //
 // The resonator bank (docs/RESONATOR_PLAN.md, M1: the dual path): Core runs prph::Resonators beside the FFTs, fed in feed()
-// (kStFeedBank) and read once per analysis (kStBankRead) into spectrum(); nothing reads it yet, so the Features and the
-// frames are what they were without it. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
+// (kStFeedBank) and read once per analysis (kStBankRead) into spectrum(); since M2 the melody reads it (the pitch FFT is
+// gone), every other analyser still its FFT. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
 // while the bank keeps running on the room, from the hop after the gate's decision as for the FFTs' zeroed input.
 //
 // Threading: feed and analyse touch only the analysis state (Core's members and Buffers' FFT scratch); push and render
@@ -86,7 +86,6 @@ constexpr float kGateHoldS = 1.0f;                      // ... once it has staye
 // anything that preempted the task there).
 enum Stage : int {
     kStFeedAnalyzer,    // feed: Analyzer.feed
-    kStFeedPitch,       // feed: PitchSpectrum.feed
     kStFeedWide,        // feed: WideHits.step
     kStFeedBank,        // feed: Resonators.feed (the bank, on the raw samples)
     kStFeedCopy,        // feed: the gate's ring copy and the gain
@@ -101,7 +100,6 @@ enum Stage : int {
     kStHarmony,
     kStEntranceMood,    // Entrance.step, the strongest tick and Mood.step
     kStCrash,
-    kStPitch,           // PitchSpectrum.step: the 2048-point FFT
     kStMelody,
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
@@ -203,18 +201,16 @@ private:
     Entrance entrance_;
     Mood mood_;
     Crash crash_;
-    PitchSpectrum pitch_;
     Melody melody_;
     WideHits wide_;
     bool wide_found_ = false;   // the strongest wide hit since the last analysis
     WideHit wide_hit_{};
     Contrast contrast_;
-    Resonators bank_;           // the resonator bank (the dual path: read every analysis, read by nothing yet)
+    Resonators bank_;           // the resonator bank (the dual path: read every analysis; the melody reads it, M2)
     ResSpectrum spec_{};
 
     // the mic curve at each spectrum's bins (unity: nullptr); the bank keeps its own in its readout
     float curve1024_[kAnalyzerBins];
-    float curve2048_[kPitchBins];
     float curve512_[kWideBins];
 
     // the silence gate

@@ -32,66 +32,68 @@ float tick_median(float* values, int n) {
     return (values[n / 2 - 1] + values[n / 2]) * 0.5f;
 }
 
-void Ticks::init(float rate) {
+void Ticks::init() {
     TicksState& s = s_;
     std::memset(&s, 0, sizeof(s));
-    for (int i = 0; i < kAnalyzerBins; ++i) s.band_of[i] = -1;
-    // freqs = np.fft.rfftfreq(window, 1 / rate)
-    auto freq = [rate](int k) { return static_cast<float>(k) * rate / static_cast<float>(kAnalyzerWindow); };
+    for (int i = 0; i < kResBins; ++i) s.band_of[i] = -1;
+    // The bank's centres in double, as resonator.bin_centres: RES_LO_HZ (RES_HI_HZ / RES_LO_HZ)^(k / (RES_BINS - 1)).
+    // The bands are tempo.Ticks' np.geomspace(max(lo, RES_LO_HZ), hi, count + 1) edges, endpoints exact, the rest on the log line.
+    const double bank_lo = resonator::RES_LO_HZ;
+    double freq[kResBins];
+    for (int b = 0; b < kResBins; ++b)
+        freq[b] = bank_lo * std::pow(static_cast<double>(resonator::RES_HI_HZ) / bank_lo,
+                                     static_cast<double>(b) / static_cast<double>(resonator::RES_BINS - 1));
     int n = 0;
     for (int third = 0; third < 3; ++third) {
-        const float lo = tp::TICK_BANDS[third][0];
-        const float hi = tp::TICK_BANDS[third][1];
+        const double lo = tp::TICK_BANDS[third][0];
+        const double hi = tp::TICK_BANDS[third][1];
+        const double edge0 = std::fmax(lo, bank_lo);
         const int count = tp::TICK_SPLIT[third];
-        const float log_lo = std::log(lo);
-        const float log_hi = std::log(hi);
+        const double log_lo = std::log(edge0);
+        const double log_hi = std::log(hi);
         for (int k = 0; k < count; ++k) {
-            // np.geomspace(lo, hi, count + 1): endpoints exact, the rest on the log line
-            const float edge_lo = k == 0 ? lo : std::exp(log_lo + (log_hi - log_lo) * static_cast<float>(k) / static_cast<float>(count));
-            const float edge_hi = k + 1 == count
-                                      ? hi
-                                      : std::exp(log_lo + (log_hi - log_lo) * static_cast<float>(k + 1) / static_cast<float>(count));
+            const double edge_lo = k == 0 ? edge0 : std::exp(log_lo + (log_hi - log_lo) * k / count);
+            const double edge_hi = k + 1 == count ? hi : std::exp(log_lo + (log_hi - log_lo) * (k + 1) / count);
             int first = -1, last = -1;
-            float log_sum = 0.0f;
-            for (int b = 0; b < kAnalyzerBins; ++b) {
-                const float f = freq(b);
-                if (f >= edge_lo && f < edge_hi) {
+            double log_sum = 0.0;
+            for (int b = 0; b < kResBins; ++b) {
+                if (freq[b] >= edge_lo && freq[b] < edge_hi) {
                     if (first < 0) first = b;
                     last = b;
-                    log_sum += std::log(std::fmax(f, lo));
+                    log_sum += std::log(std::fmax(freq[b], lo));
                 }
             }
             if (first < 0) continue;  // narrower than a bin: that stretch's bin counts in its neighbour
             const int bins = last - first + 1;
-            const float centre = std::exp(log_sum / static_cast<float>(bins));
+            const double centre = std::exp(log_sum / bins);
             s.start[n] = first;
             s.end[n] = last + 1;
             s.third[n] = third;
             s.count[n] = static_cast<float>(bins);
-            s.xs[n] = (static_cast<float>(third) + std::log(centre / lo) / std::log(hi / lo)) / 3.0f;
+            s.xs[n] = static_cast<float>((third + std::log(centre / lo) / std::log(hi / lo)) / 3.0);
             for (int b = first; b <= last; ++b) s.band_of[b] = static_cast<int8_t>(n);
             ++n;
         }
     }
     s.n_bands = n;
-    for (int b = 0; b < kAnalyzerBins; ++b) {
-        if (freq(b) < 12000.0f) ++s.n_below;
-    }
+    // the breadth counts the bins from BREADTH_LO_HZ up (tempo.Ticks._breadth_bins)
+    s.breadth_lo = kResBins;
+    for (int b = kResBins - 1; b >= 0 && freq[b] >= static_cast<double>(tp::BREADTH_LO_HZ); --b) s.breadth_lo = b;
     for (int b = 0; b < kTicksMaxBands; ++b) s.last[b] = -std::numeric_limits<double>::infinity();
 }
 
-void Ticks::step(const float* spectrum, double dt_d) {
+void Ticks::step(const float* bank_mag, double dt_d) {
     TicksState& s = s_;
     const int nb = s.n_bands;
     const float dt = static_cast<float>(dt_d);
     s.now += dt_d;  // self._now += dt, in float64
 
-    // mag = log1p(FLUX_GAIN * spectrum); the rises (log and linear) against the previous frame, summed into the bands
+    // mag = log1p(FLUX_GAIN * bank mag); the rises (log and linear) against the previous frame, summed into the bands
     float own[kTicksMaxBands] = {};
     float lin_own[kTicksMaxBands] = {};
     int rising = 0;
-    for (int i = 0; i < kAnalyzerBins; ++i) {
-        const float lin = spectrum[i];
+    for (int i = 0; i < kResBins; ++i) {
+        const float lin = bank_mag[i];
         const float mag = std::log1p(tp::FLUX_GAIN * lin);
         float rise = 0.0f;
         float lin_rise = 0.0f;
@@ -101,7 +103,7 @@ void Ticks::step(const float* spectrum, double dt_d) {
         }
         s.prev_mag[i] = mag;
         s.prev_lin[i] = lin;
-        if (i < s.n_below && rise > tp::BREADTH_RISE) ++rising;
+        if (i >= s.breadth_lo && rise > tp::BREADTH_RISE) ++rising;
         const int band = s.band_of[i];
         if (band >= 0) {
             own[band] += rise;
@@ -109,7 +111,7 @@ void Ticks::step(const float* spectrum, double dt_d) {
         }
     }
     s.has_prev = true;
-    s.breadth = static_cast<float>(rising) / static_cast<float>(s.n_below);
+    s.breadth = static_cast<float>(rising) / static_cast<float>(kResBins - s.breadth_lo);
     for (int b = 0; b < nb; ++b) {
         own[b] /= s.count[b];
         lin_own[b] /= s.count[b];

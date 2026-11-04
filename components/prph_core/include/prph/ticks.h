@@ -1,7 +1,9 @@
 // prph::Ticks -- port of tempo.Ticks: each hit heard in each of the 36 narrow log-spaced bands, as (x, strength),
-// x being 0..1 along the strip at the band's own pitch within its third; plus `breadth` (the share of bins rising this
-// frame) and `kick` (the strongest bass-third tick). State lives in TicksState (own struct, no allocation after
-// init); the per-frame work is log1pf over the spectrum, per-band sums, the crosstalk, a median and MAD per band
+// x being 0..1 along the strip at the band's own pitch within its third; plus `breadth` (the share of the bank's bins from
+// BREADTH_LO_HZ up rising this frame) and `kick` (the strongest bass-third tick). It reads the resonator bank's `mag` (kResBins bins,
+// docs/RESONATOR_PLAN.md M3): the bands are laid over the bins' centres (the bass third's over 40-150 Hz, the bank's
+// lowest bin up), 1-6 bins each, the same at every rate. State lives in TicksState (own struct, no allocation after
+// init); the per-frame work is log1pf over the bins, per-band sums, the crosstalk, a median and MAD per band
 // over the last ~0.5 s of flux, a sliding max (TICK_REACH) and the masks.
 //
 // Time: the Python judges it with a float64 clock it adds dt to, and so does the port (pass the Python's dt, 1 /
@@ -13,8 +15,8 @@
 
 #include <cstdint>
 
-#include "prph/analyzer.h"
 #include "prph/features.h"
+#include "prph/resonator.h"
 #include "prph_constants.h"
 
 namespace prph {
@@ -31,17 +33,17 @@ constexpr int kTicksHistMax = 30;
 float tick_median(float* values, int n);
 
 struct TicksState {
-    int n_bands;                         // bands that hold at least one bin (36 at 22.05 kHz / 1024)
+    int n_bands;                         // bands that hold at least one bin (36)
     int start[kTicksMaxBands];           // first bin of each band
     int end[kTicksMaxBands];             // one past its last bin
     int third[kTicksMaxBands];           // 0 bass, 1 mid, 2 treble
     float count[kTicksMaxBands];         // end - start, as float
     float xs[kTicksMaxBands];            // the band's place along the strip, 0..1
-    int8_t band_of[kAnalyzerBins];       // the band a bin sums into, -1 for none
-    int n_below;                         // bins under 12 kHz (the breadth's denominator)
+    int8_t band_of[kResBins];            // the band a bin sums into, -1 for none
+    int breadth_lo;                      // the first bin the breadth counts (BREADTH_LO_HZ and up)
 
-    float prev_mag[kAnalyzerBins];       // log1p(FLUX_GAIN * spectrum) of the previous frame
-    float prev_lin[kAnalyzerBins];       // the previous spectrum
+    float prev_mag[kResBins];            // log1p(FLUX_GAIN * mag) of the previous frame
+    float prev_lin[kResBins];            // the previous mag
     bool has_prev;
 
     float hist_flux[kTicksHistMax][kTicksMaxBands];  // per-band crosstalk flux, oldest first from hist_head
@@ -53,7 +55,7 @@ struct TicksState {
     double now;                          // the Python's float64 sum of dt
     float peak[kTicksMaxBands];          // each band's running peak flux
 
-    float breadth;                       // share of bins (to 12 kHz) rising this frame
+    float breadth;                       // share of the bins from BREADTH_LO_HZ up rising this frame
     float kick;                          // strongest bass-third tick this frame
     int n_ticks;
     float tick_x[kTicksMaxBands];        // this frame's ticks, in band order
@@ -62,13 +64,14 @@ struct TicksState {
 
 class Ticks {
 public:
-    // rate: sample rate in Hz (22050); builds the band table from the 1024-point bin layout and resets the state.
-    void init(float rate);
+    // Builds the band table from the bank's bin centres (the same at every rate) and resets the state.
+    void init();
 
-    // tempo.Ticks.step: spectrum is kAnalyzerBins magnitudes (after the mic curve), dt the analysis step in seconds.
+    // tempo.Ticks.step: mag is the bank's kResBins magnitudes (ResSpectrum.mag: gain and mic curve in), dt the analysis
+    // step in seconds.
     // Afterwards n_ticks() / tick_x() / tick_strength() hold the ticks, breadth() and kick() their scalars. A tick is
     // known (and reported) one frame after its peak, as in the Python.
-    void step(const float* spectrum, double dt);
+    void step(const float* mag, double dt);
 
     int n_ticks() const { return s_.n_ticks; }
     float tick_x(int i) const { return s_.tick_x[i]; }

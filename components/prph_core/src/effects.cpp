@@ -20,7 +20,7 @@
 // takes the picture's own colour; hits combine by max and fade faster as they come faster. The wide hits' interlaced
 // sparks go through one time-keyed queue (state.pending), drawn on the draw frame nearest their time.
 //
-// Not bit for bit with the Python (docs/RENDER_LUT_PLAN.md, W6): the per-pixel Gaussians read a table (gauss(), 1.2e-4 at
+// Not bit for bit with the Python (docs/RENDER_LUT_PLAN.md, W6): the per-pixel Gaussians read a table (gauss(), 5.4e-7 at
 // most) and the divides by constants are multiplies by their reciprocals; every decision is still the Python's.
 //
 // Kept although the device never sets them, being a few lines: the stereo `echoes` (the struct mirrors the dataclass).
@@ -64,20 +64,27 @@ inline float fast_floor(float x) {
 inline float frac01(float x) { return x - fast_floor(x); }  // x % 1.0
 
 // exp(-u / 2) for u = r^2 in [0, kGaussMaxU), from a table at kGaussSteps entries per unit, linearly interpolated (the
-// software expf the per-pixel Gaussians cost on the ESP32, docs/RENDER_LUT_PLAN.md 2c). Its error is at most
-// h^2 / 8 x max|f''| = 1.2e-4 (at u = 0); past kGaussMaxU the Gaussian is under 1.2e-7 and reads 0, as a NaN does.
-// The table is DRAM .bss (not flash: cache misses), built by init_tables().
+// software expf the per-pixel Gaussians cost on the ESP32, docs/RENDER_LUT_PLAN.md 2c), less its curvature term: a chord of
+// a convex curve lies above it by fr (1 - fr) h^2 / 2 x f'' and f'' = f / 4 here, so the read subtracts
+// lin x fr (1 - fr) x h^2 / 8 (three flops). Without it the error was one-sided, up to h^2 / 8 x max|f''| = 1.2e-4 (at u = 0,
+// +5.1e-6 on average): every Gaussian light read a little bright and every shadow a little deep, on the same pixels draw
+// after draw, and the locked dither turned that steady bias into runs of same-sign flips wherever a light's fraction
+// tracks the threshold's golden step (a glow fading 2.38 levels a draw at 200 fps: G2's 25-draw sum 5 on lead_scoops and
+// lead_stepped_drums, 2026-11-04). With it: 5.4e-7 at most, mean 5e-10. Past kGaussMaxU the Gaussian is under 1.2e-7 and
+// reads 0, as a NaN does. The table is DRAM .bss (not flash: cache misses), built by init_tables().
 constexpr int kGaussSteps = 16;
 constexpr float kGaussMaxU = 32.0f;
 constexpr int kGaussN = static_cast<int>(kGaussMaxU) * kGaussSteps + 1;  // 513 floats, 2,052 B
 float g_gauss[kGaussN];
+constexpr float kGaussBow = 1.0f / (8.0f * kGaussSteps * kGaussSteps);  // h^2 / 8: the chord's bow over f = exp(-u / 2)
 
 inline float gauss(float u) {
     if (!(u < kGaussMaxU)) return 0.0f;
     const float k = u * static_cast<float>(kGaussSteps);  // u >= 0, so the cast is the floor; k < 512, so i + 1 <= 512
     const int i = static_cast<int>(k);
     const float fr = k - static_cast<float>(i);
-    return g_gauss[i] + (g_gauss[i + 1] - g_gauss[i]) * fr;
+    const float lin = g_gauss[i] + (g_gauss[i + 1] - g_gauss[i]) * fr;
+    return lin - lin * fr * (1.0f - fr) * kGaussBow;
 }
 
 // The divides by constants as multiplies (an ulp each, 2d).

@@ -9,389 +9,88 @@ namespace prph {
 
 namespace {
 namespace mel = melody;
-constexpr float kTwoPi = 6.28318530717958647692f;
+namespace res = resonator;
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-
-// ---- the integer model of the Python's double arithmetic (init only) -----------------------------------------------
-// Every value is an integer count of 2^-56 (exact for the doubles here: semis in [0.1, 33), pitches in [50, 84),
-// thresholds in [1/16, 64)); rn53 rounds an exact integer to the 53 significant bits a double holds, ties to even.
-
-int bit_length(uint64_t a) {
-    int n = 0;
-    while (a != 0) {
-        ++n;
-        a >>= 1;
-    }
-    return n;
-}
-
-int64_t rn53(int64_t x) {
-    const bool neg = x < 0;
-    uint64_t a = neg ? static_cast<uint64_t>(-x) : static_cast<uint64_t>(x);
-    const int n = bit_length(a);
-    if (n > 53) {
-        const int sh = n - 53;
-        uint64_t q = a >> sh;
-        const uint64_t r = a & ((uint64_t{1} << sh) - 1);
-        const uint64_t half = uint64_t{1} << (sh - 1);
-        if (r > half || (r == half && (q & 1) != 0)) ++q;
-        a = q << sh;
-    }
-    return neg ? -static_cast<int64_t>(a) : static_cast<int64_t>(a);
-}
-
-uint64_t div_rn(uint64_t num, uint64_t den) {  // num / den to the nearest integer, ties to even
-    uint64_t q = num / den;
-    const uint64_t r = num % den;
-    if (2 * r > den || (2 * r == den && (q & 1) != 0)) ++q;
-    return q;
-}
-
-// RN(n / den) as a double, in 2^-56 units; the value must lie in [2^-4, 2^6). 0 for n == 0.
-int64_t dbl_u56(uint64_t n, uint64_t den) {
-    if (n == 0) return 0;
-    int e = -4;  // 2^e <= n / den < 2^(e + 1)
-    while (e < 5 && (e >= -1 ? n >= (den << (e + 1)) : (n << (-e - 1)) >= den)) ++e;
-    const uint64_t m = div_rn(n << (52 - e), den);  // the 53-bit mantissa (2^53 after rounding up is still exact)
-    return static_cast<int64_t>(m << (e + 4));
-}
-
-// A header constant written in the Python with at most two decimals, as the double Python parsed (x 2^56).
-int64_t decimal_u56(float x, bool& ok) {
-    const long n = std::lround(x * 100.0f);
-    if (n < 0 || static_cast<float>(n) / 100.0f != x) ok = false;
-    return dbl_u56(static_cast<uint64_t>(n < 0 ? 0 : n), 100);
-}
-
-// A 256-bit unsigned fixed-point number, value = N 2^-128, N in 8 little-endian 32-bit limbs (for lo_midi's log2).
-struct Mp {
-    uint32_t w[8];
-};
-
-Mp mp_zero() {
-    Mp a;
-    std::memset(a.w, 0, sizeof(a.w));
-    return a;
-}
-
-Mp mp_from(uint64_t v, int shift) {  // v 2^shift (in units of 2^-128), shift >= 0
-    Mp a = mp_zero();
-    for (int bit = 0; bit < 64; ++bit) {
-        if ((v >> bit) & 1) {
-            const int at = bit + shift;
-            if (at < 256) a.w[at / 32] |= uint32_t{1} << (at % 32);
-        }
-    }
-    return a;
-}
-
-bool mp_nonzero(const Mp& a) {
-    for (uint32_t x : a.w) {
-        if (x != 0) return true;
-    }
-    return false;
-}
-
-int mp_cmp(const Mp& a, const Mp& b) {
-    for (int i = 7; i >= 0; --i) {
-        if (a.w[i] != b.w[i]) return a.w[i] < b.w[i] ? -1 : 1;
-    }
-    return 0;
-}
-
-Mp mp_add(const Mp& a, const Mp& b) {
-    Mp c;
-    uint64_t carry = 0;
-    for (int i = 0; i < 8; ++i) {
-        const uint64_t s = uint64_t{a.w[i]} + b.w[i] + carry;
-        c.w[i] = static_cast<uint32_t>(s);
-        carry = s >> 32;
-    }
-    return c;
-}
-
-Mp mp_sub(const Mp& a, const Mp& b) {  // a >= b
-    Mp c;
-    int64_t borrow = 0;
-    for (int i = 0; i < 8; ++i) {
-        int64_t d = static_cast<int64_t>(a.w[i]) - static_cast<int64_t>(b.w[i]) - borrow;
-        borrow = d < 0 ? 1 : 0;
-        if (d < 0) d += int64_t{1} << 32;
-        c.w[i] = static_cast<uint32_t>(d);
-    }
-    return c;
-}
-
-Mp mp_div_small(const Mp& a, uint32_t k) {
-    Mp q;
-    uint64_t rem = 0;
-    for (int i = 7; i >= 0; --i) {
-        const uint64_t cur = (rem << 32) | a.w[i];
-        q.w[i] = static_cast<uint32_t>(cur / k);
-        rem = cur % k;
-    }
-    return q;
-}
-
-Mp mp_shr(const Mp& a, int k) {
-    Mp c = mp_zero();
-    for (int bit = k; bit < 256; ++bit) {
-        if ((a.w[bit / 32] >> (bit % 32)) & 1) c.w[(bit - k) / 32] |= uint32_t{1} << ((bit - k) % 32);
-    }
-    return c;
-}
-
-Mp mp_shl1(const Mp& a) {
-    Mp c;
-    uint32_t carry = 0;
-    for (int i = 0; i < 8; ++i) {
-        c.w[i] = (a.w[i] << 1) | carry;
-        carry = a.w[i] >> 31;
-    }
-    return c;
-}
-
-Mp mp_mul_shr(const Mp& a, uint64_t t, int shr) {  // floor(a t / 2^shr); a t must fit 320 bits
-    uint32_t acc[10] = {};
-    const uint32_t parts[2] = {static_cast<uint32_t>(t), static_cast<uint32_t>(t >> 32)};
-    for (int p = 0; p < 2; ++p) {
-        uint64_t carry = 0;
-        for (int i = 0; i < 8; ++i) {
-            const uint64_t cur = uint64_t{a.w[i]} * parts[p] + acc[i + p] + carry;
-            acc[i + p] = static_cast<uint32_t>(cur);
-            carry = cur >> 32;
-        }
-        for (int i = 8 + p; i < 10 && carry != 0; ++i) {
-            const uint64_t cur = uint64_t{acc[i]} + carry;
-            acc[i] = static_cast<uint32_t>(cur);
-            carry = cur >> 32;
-        }
-    }
-    Mp c = mp_zero();
-    for (int bit = shr; bit < 320; ++bit) {
-        if ((acc[bit / 32] >> (bit % 32)) & 1) {
-            const int to = bit - shr;
-            if (to < 256) c.w[to / 32] |= uint32_t{1} << (to % 32);
-        }
-    }
-    return c;
-}
-
-// melody's self._lo_midi = 69.0 + 12.0 * math.log2(lo_hz / 440.0) as the exact double, x 2^56: each float64 step
-// rounded as Python rounds it (q = lo / 440; log2(q), correctly rounded -- the CRT's here is, 0.004 ulp from the
-// exact value, measured; 12 x; 69 +). Needs an integer lo_hz with lo / 440 in [1/4, 1/2), i.e. 110 <= lo < 220 Hz.
-int64_t exact_lo_midi_u56(float lo_hz, bool& ok) {
-    const auto lo = static_cast<uint64_t>(std::lround(lo_hz));
-    if (static_cast<float>(lo) != lo_hz || lo < 110 || lo >= 220) {
-        ok = false;
-        return 0;
-    }
-    const uint64_t q = div_rn(lo << 54, 440);  // q = Q 2^-54, Q in [2^52, 2^53)
-    if (q < (uint64_t{1} << 52) || q >= (uint64_t{1} << 53)) {
-        ok = false;
-        return 0;
-    }
-    // log2(q) = -2 + log2(y), y = 4q = 1 + t, t = T 2^-52; ln(1 + t) = t - t^2/2 + t^3/3 ...
-    const uint64_t t = q - (uint64_t{1} << 52);
-    Mp pos = mp_zero(), neg = mp_zero();
-    Mp p = mp_from(t, 128 - 52);
-    // until t^k leaves the 128-bit fraction: 88 terms at MEL_LO_HZ 150 (t = 0.36), some 2,000 at 219 Hz (t = 0.99); the
-    // old cap of 400 stopped the series short from 212 Hz on (test_pitch checks every integer lo in [110, 220))
-    for (uint32_t k = 1; k < (1u << 14) && mp_nonzero(p); ++k) {
-        const Mp term = mp_div_small(p, k);
-        if (k & 1) {
-            pos = mp_add(pos, term);
-        } else {
-            neg = mp_add(neg, term);
-        }
-        p = mp_mul_shr(p, t, 52);
-    }
-    const Mp ln_y = mp_sub(pos, neg);
-    Mp ln2 = mp_zero();  // ln 2 = sum 1 / (k 2^k)
-    const Mp one = mp_from(1, 128);
-    for (uint32_t k = 1; k < 128; ++k) ln2 = mp_add(ln2, mp_div_small(mp_shr(one, static_cast<int>(k)), k));
-    // f = log2(y) = ln_y / ln2 in (0, 1), 64 bits by long division; sticky: the remainder
-    Mp rem = ln_y;
-    uint64_t f = 0;
-    for (int i = 0; i < 64; ++i) {
-        rem = mp_shl1(rem);
-        f <<= 1;
-        if (mp_cmp(rem, ln2) >= 0) {
-            rem = mp_sub(rem, ln2);
-            f |= 1;
-        }
-    }
-    const bool sticky = mp_nonzero(rem);
-    // |log2(q)| = 2 - f = 1 + g 2^-64 with g = 2^64 - f (the exact g a hair under when sticky); to 53 bits: 2^52 + g 2^-12
-    // f = 0 only at y = 1 (lo = 110 Hz): |log2(q)| = 2 exactly, which has no 64-bit g (2^64 wraps to 0)
-    int64_t mant = int64_t{1} << 53;  // |log2(q)| x 2^52
-    if (f != 0 || sticky) {
-        const uint64_t g = ~f + 1;
-        uint64_t m = g >> 12;
-        const uint64_t low = g & 0xfff;
-        if (low > 0x800 || (low == 0x800 && !sticky && (m & 1) != 0)) ++m;
-        mant = static_cast<int64_t>((uint64_t{1} << 52) + m);
-    }
-    const int64_t m12 = rn53(12 * mant);                               // |12 log2(q)| x 2^52
-    const int64_t l52 = rn53((int64_t{69} << 52) - m12);               // 69 + 12 log2(q), x 2^52
-    return l52 * 16;
-}
-
-// semis[j] = j / MEL_GRID as the double numpy holds, x 2^56
-int64_t semis_u56(int j) { return dbl_u56(static_cast<uint64_t>(j), static_cast<uint64_t>(mel::MEL_GRID)); }
 
 float ease(float dt, float tau) { return 1.0f - std::exp(-dt / tau); }
 
-// What Melody::init's integer model needs of its constants (exact_lo_midi_u56, decimal_u56, the kin mask), checked where
-// a change to them shows: a constant outside these would otherwise run the melody on zeros (exact_ok false).
-constexpr bool whole(float x) { return static_cast<float>(static_cast<long>(x)) == x; }
-constexpr bool hundredths(float x) {
-    return x >= 0.0f && static_cast<float>(static_cast<long>(x * 100.0f + 0.5f)) / 100.0f == x;
-}
-constexpr bool kin_whole() {
-    for (float k : mel::MEL_KIN)
-        if (!whole(k)) return false;
-    return true;
-}
-constexpr bool kin_span_on_grid() {
-    const float steps = mel::MEL_KIN_SPAN * static_cast<float>(mel::MEL_GRID);
-    const float d = steps - static_cast<float>(static_cast<long>(steps + 0.5f));
-    return d < 1e-4f && d > -1e-4f;
-}
-static_assert(whole(mel::MEL_LO_HZ) && mel::MEL_LO_HZ >= 110.0f && mel::MEL_LO_HZ < 220.0f,
-              "exact_lo_midi_u56 takes an integer MEL_LO_HZ with MEL_LO_HZ / 440 in [1/4, 1/2)");
+constexpr bool power_of_two(int n) { return n > 0 && (n & (n - 1)) == 0; }
+static_assert(power_of_two(mel::MEL_GRID), "the grid's pitches are exact in float only on a power-of-two grid");
 static_assert(mel::MEL_HI_HZ / mel::MEL_LO_HZ < 8.0f, "kMelMaxCandidates holds three octaves of the grid");
-static_assert(kMelKin <= 16 && kin_whole() && kin_span_on_grid(), "the kin mask: whole MEL_KIN, MEL_KIN_SPAN on the grid");
-static_assert(hundredths(mel::MEL_NEAR) && hundredths(mel::MEL_JOIN) && hundredths(mel::MEL_STEADY) &&
-                  hundredths(mel::MEL_MAX_STEP) && hundredths(mel::MEL_KIN_SPAN),
-              "decimal_u56 takes non-negative hundredths");
+static_assert(kMelIfPartials <= kMelPartials, "the IF partials are among the scored ones");
+static_assert(res::RES_BINS <= 255, "the partials' bins are uint8");
+
+// resonator.bin_centres: the bins' centres in double, as the Python's float64
+double bin_hz(int k) {
+    return static_cast<double>(res::RES_LO_HZ) *
+           std::pow(static_cast<double>(res::RES_HI_HZ) / static_cast<double>(res::RES_LO_HZ),
+                    static_cast<double>(k) / static_cast<double>(res::RES_BINS - 1));
+}
 
 }  // namespace
 
-int64_t melody_lo_midi_u56(float lo_hz, bool& ok) { return exact_lo_midi_u56(lo_hz, ok); }
-
-// ---- PitchSpectrum ----------------------------------------------------------------------------------------------------
-
-void PitchSpectrum::init() {
-    std::memset(&s_, 0, sizeof(s_));
-    for (int i = 0; i < kPitchWindow; ++i) {
-        s_.hann[i] = 0.5f - 0.5f * std::cos(kTwoPi * static_cast<float>(i) / static_cast<float>(kPitchWindow - 1));
-    }
-    s_.rms_db = 20.0f * std::log10(1e-12f);
-}
-
-void PitchSpectrum::feed(const float* samples, size_t n) {
-    const auto w = static_cast<size_t>(kPitchWindow);
-    if (n >= w) {
-        std::memcpy(s_.buf, samples + (n - w), w * sizeof(float));
-    } else if (n > 0) {
-        std::memmove(s_.buf, s_.buf + n, (w - n) * sizeof(float));
-        std::memcpy(s_.buf + (w - n), samples, n * sizeof(float));
-    }
-}
-
-void PitchSpectrum::step(const PitchScratch& scratch) {
-    // rms in float64 in the Python: a compensated float sum stays within ~1 ulp of it
-    float sum = 0.0f, comp = 0.0f;
-    for (int i = 0; i < kPitchWindow; ++i) {
-        const float y = s_.buf[i] * s_.buf[i] - comp;
-        const float t = sum + y;
-        comp = (t - sum) - y;
-        sum = t;
-    }
-    s_.rms_db = 20.0f * std::log10(std::sqrt(sum / static_cast<float>(kPitchWindow)) + 1e-12f);
-    for (int i = 0; i < kPitchWindow; ++i) scratch.frame[i] = s_.buf[i] * s_.hann[i];
-    fft_.forward(scratch.frame, scratch.work, scratch.out);
-    for (int k = 0; k < kPitchBins; ++k) {
-        float re = scratch.out[2 * k];
-        float im = scratch.out[2 * k + 1];
-        if (s_.curve != nullptr) {  // the complex spectrum times a real curve, as the profile does
-            re *= s_.curve[k];
-            im *= s_.curve[k];
-        }
-        s_.spectrum[k] = std::sqrt(re * re + im * im);
-    }
-}
-
-// ---- Melody -------------------------------------------------------------------------------------------------------------
-
-void Melody::init(float rate, float frame_s) {
+void Melody::init(float frame_s) {
     std::memset(static_cast<void*>(&s_), 0, sizeof(s_));
     s_.lead = Lead{};
-    bool ok = true;
-    const int count = static_cast<int>(
-        std::lround(12.0f * static_cast<float>(mel::MEL_GRID) * std::log2(mel::MEL_HI_HZ / mel::MEL_LO_HZ))) + 1;
-    if (count > kMelMaxCandidates) ok = false;
-    s_.count = std::min(count, kMelMaxCandidates);
-    const float lo_bins = mel::MEL_LO_HZ * static_cast<float>(kPitchWindow) / rate;
-    const int64_t lo_u = exact_lo_midi_u56(mel::MEL_LO_HZ, ok);
-    for (int j = 0; j < s_.count; ++j) {
-        const float semis = static_cast<float>(j) / static_cast<float>(mel::MEL_GRID);
-        s_.cand_bins[j] = lo_bins * std::exp2(semis / 12.0f);
-        s_.mid[j] = rn53(semis_u56(j) + lo_u);
-    }
-    s_.near_u = decimal_u56(mel::MEL_NEAR, ok);
-    s_.join_u = decimal_u56(mel::MEL_JOIN, ok);
-    s_.steady_u = decimal_u56(mel::MEL_STEADY, ok);
-    s_.max_step_u = decimal_u56(mel::MEL_MAX_STEP, ok);
-    const int64_t span_u = decimal_u56(mel::MEL_KIN_SPAN, ok);
-    const float kin_steps = mel::MEL_KIN_SPAN * static_cast<float>(mel::MEL_GRID);
-    s_.kin_steps = static_cast<int>(std::lround(kin_steps));
-    if (std::fabs(kin_steps - static_cast<float>(s_.kin_steps)) > 1e-4f || kMelKin > 16) ok = false;
-    // The kin mask: |apart - r| < MEL_KIN_SPAN, apart = semis - semis[best]. Off the exact boundary (kin_steps grid steps
-    // from r) the answer is the nominal one (margin a tenth of a semitone); on it, the float64 result, kept per best.
-    for (int b = 0; b < s_.count; ++b) {
-        uint32_t bits = 0;
-        for (int r = 0; r < kMelKin; ++r) {
-            const float rf = mel::MEL_KIN[r];
-            const auto ri = static_cast<int64_t>(std::lround(rf));
-            if (static_cast<float>(ri) != rf) ok = false;
-            for (int side = 0; side < 2; ++side) {
-                const int j = b + static_cast<int>(ri) * mel::MEL_GRID + (side == 0 ? -s_.kin_steps : s_.kin_steps);
-                if (j < 0 || j >= s_.count) continue;
-                const int64_t apart = rn53(semis_u56(j) - semis_u56(b));
-                const int64_t off = rn53(apart - ri * (int64_t{1} << 56));
-                if ((off < 0 ? -off : off) < span_u) bits |= uint32_t{1} << (2 * r + side);
+    s_.ok = true;
+    const auto grid = static_cast<double>(mel::MEL_GRID);
+    const auto midi_of = [](double hz) { return 69.0 + 12.0 * std::log2(hz / 440.0); };
+    const int lo = static_cast<int>(std::ceil(grid * midi_of(mel::MEL_LO_HZ)));
+    const int hi = static_cast<int>(std::floor(grid * midi_of(mel::MEL_HI_HZ)));
+    if (hi - lo + 1 > kMelMaxCandidates) s_.ok = false;
+    s_.count = std::min(hi - lo + 1, kMelMaxCandidates);
+    s_.first = lo;
+    double log_f[res::RES_BINS];
+    for (int k = 0; k < res::RES_BINS; ++k) log_f[k] = std::log(bin_hz(k));
+    for (int a = 0; a < kMelBelow + s_.count; ++a) {
+        const int j = a - kMelBelow;  // the candidate (< 0: under the range)
+        const double m = static_cast<double>(lo + j) / grid;
+        const double f0 = 440.0 * std::exp2((m - 69.0) / 12.0);
+        if (j >= 0) {
+            s_.midi[j] = static_cast<float>(m);
+            s_.hz[j] = static_cast<float>(f0);
+        }
+        for (int h = 0; h < kMelPartials; ++h) {
+            const double at = std::log(f0 * static_cast<double>(h + 1));
+            // np.interp(at, log_f, mag): the bin below `at` (clamped to the axis) and the share of the way to the next
+            int k = 0;
+            while (k + 2 < res::RES_BINS && log_f[k + 1] <= at) ++k;
+            const double frac = std::min(1.0, std::max(0.0, (at - log_f[k]) / (log_f[k + 1] - log_f[k])));
+            s_.part_bin[a][h] = static_cast<uint8_t>(k);
+            s_.part_frac[a][h] = static_cast<float>(frac);
+            if (j >= 0 && h < kMelIfPartials) {  // the nearest bin on the log axis (np.argmin: the first of equals)
+                int near = 0;
+                for (int b = 1; b < res::RES_BINS; ++b) {
+                    if (std::fabs(log_f[b] - at) < std::fabs(log_f[near] - at)) near = b;
+                }
+                s_.nearest[j][h] = static_cast<uint8_t>(near);
             }
         }
-        s_.kin_edge[b] = bits;
     }
     s_.hold = std::min(kMelMaxRun, frames_spanning(mel::MEL_HOLD_S, frame_s));
     s_.steady = std::min(kMelMaxRun, frames_spanning(mel::MEL_STEADY_S, frame_s));
-    s_.last = -1;
-    s_.pitch = -1;
-    s_.rest_at = s_.note_centre_at = -1;
     s_.rival = 1.0f;
-    s_.exact_ok = ok;
 }
 
-float Melody::mid_f(int j) const { return std::ldexp(static_cast<float>(s_.mid[j]), -56); }  // exact scaling
+float Melody::pitch() const { return s_.has_pitch ? s_.pitch : kNaN; }
 
-float Melody::pitch() const { return s_.pitch < 0 ? kNaN : mid_f(s_.pitch); }
-
-float Melody::lo_midi() const { return mid_f(0); }
-
-void Melody::parts_of(const float* spec, int j, float* parts) const {
-    // np.interp(cand x h, rfftfreq, spec): linear between the bins either side
+void Melody::parts_of(const float* mag, int a, float* parts) const {
     for (int h = 0; h < kMelPartials; ++h) {
-        const float pos = s_.cand_bins[j] * static_cast<float>(h + 1);
-        const int k = static_cast<int>(pos);
-        const float frac = pos - static_cast<float>(k);
-        parts[h] = k + 1 < kPitchBins ? spec[k] + (spec[k + 1] - spec[k]) * frac : spec[kPitchBins - 1];
+        const int k = s_.part_bin[a][h];
+        parts[h] = mag[k] + (mag[k + 1] - mag[k]) * s_.part_frac[a][h];
     }
 }
 
-bool Melody::scores(const PitchSpectrum& spectrum) {
-    if (spectrum.rms_db() < mel::MEL_FLOOR_DB) return false;
-    const float* spec = spectrum.spectrum();
+bool Melody::scores(const ResSpectrum& spec) {
+    if (spec.rms_db < mel::MEL_FLOOR_DB) return false;
     float top = 0.0f;
-    for (int j = 0; j < s_.count; ++j) {
+    for (int a = 0; a < kMelBelow + s_.count; ++a) {
         float parts[kMelPartials];
-        parts_of(spec, j, parts);
+        parts_of(spec.mag, a, parts);
         float sc = 0.0f;
         for (int h = 0; h < kMelPartials; ++h) sc += parts[h] * mel::MEL_PARTIALS[h];
-        s_.scores[j] = sc;
-        top = std::fmax(top, sc);
+        s_.scored[a] = sc;
+        if (a >= kMelBelow) top = std::fmax(top, sc);  // the candidates' own
     }
     return top > 0.0f;
 }
@@ -400,39 +99,37 @@ int Melody::octave(int at, int semitones) const {
     const int mid = at + semitones * mel::MEL_GRID;
     const int lo = mid - mel::MEL_GRID / 2, hi = mid + mel::MEL_GRID / 2 + 1;
     if (lo < 0 || hi > s_.count) return -1;
+    const float* sc = s_.scored + kMelBelow;
     int best = lo;
     for (int j = lo + 1; j < hi; ++j) {
-        if (s_.scores[j] > s_.scores[best]) best = j;
+        if (sc[j] > sc[best]) best = j;
     }
     return best;
 }
 
-int64_t Melody::dist(int a, int b) const {  // |pitch a - pitch b| as the Python's double (exact: Sterbenz), x 2^56
-    const int64_t d = s_.mid[a] - s_.mid[b];
-    return d < 0 ? -d : d;
-}
-
-int Melody::choose(const float* spec) {
-    const float* sc = s_.scores;
+int Melody::choose(const float* mag) {
+    const float* sc = s_.scored + kMelBelow;  // the candidates' own scores
     int best = 0;
     for (int j = 1; j < s_.count; ++j) {
         if (sc[j] > sc[best]) best = j;  // np.argmax: the first of equals
     }
-    if (s_.last < 0) {  // a line starts: the octave above if this is it read low
+    if (!s_.has_last) {  // a line starts: the octave above if this is it read low
         const int up = octave(best, 12);
         if (up >= 0) {
             float parts[kMelPartials];
-            parts_of(spec, best, parts);
+            parts_of(mag, best + kMelBelow, parts);
             const float odd = parts[0] + parts[2] + parts[4];   // _parts[best, 0:6:2]
             const float even = parts[1] + parts[3] + parts[5];  // _parts[best, 1:6:2]
             if (odd < mel::MEL_ODD_SHARE * even) best = up;
         }
     } else {
-        // near: the candidates within MEL_NEAR of the line (none further than the nominal reach plus a step)
-        const int reach = static_cast<int>(mel::MEL_NEAR * static_cast<float>(mel::MEL_GRID)) + 2;
+        const float last = s_.last;
+        // the best candidate within MEL_NEAR of the grid point the line is at
+        const auto grid = static_cast<float>(mel::MEL_GRID);
+        const float on_grid = std::floor(last * grid + 0.5f) / grid;
         int k = -1;
-        for (int j = std::max(0, s_.last - reach); j <= std::min(s_.count - 1, s_.last + reach); ++j) {
-            if (dist(j, s_.last) <= s_.near_u && (k < 0 || sc[j] > sc[k])) k = j;
+        for (int j = 0; j < s_.count; ++j) {
+            if (std::fabs(s_.midi[j] - on_grid) <= mel::MEL_NEAR && (k < 0 || sc[j] > sc[k])) k = j;
         }
         if (k >= 0 && sc[k] >= mel::MEL_STICK * sc[best]) {
             best = k;  // the line keeps its voice
@@ -441,31 +138,33 @@ int Melody::choose(const float* spec) {
             int pick = first;
             for (int r : {-24, -12, 12, 24}) {
                 const int j = octave(first, r);
-                if (j >= 0 && sc[j] >= mel::MEL_OCTAVE_SHARE * sc[first] && dist(j, s_.last) < dist(pick, s_.last)) {
+                if (j >= 0 && sc[j] >= mel::MEL_OCTAVE_SHARE * sc[first] &&
+                    std::fabs(s_.midi[j] - last) < std::fabs(s_.midi[pick] - last)) {
                     pick = j;  // min(): the first of equals
                 }
             }
             best = pick;
         }
     }
-    // the best rival: a candidate not of the pitch's own ladder (MEL_KIN), as a share of its score
+    // a lower voice's partials (a bass under the range): its candidate MEL_SUB below scores over MEL_SUB_SHARE of this
+    bool under = false;
+    for (int r : mel::MEL_SUB) {
+        const int a = best + kMelBelow - r * mel::MEL_GRID;
+        if (a < kMelBelow && s_.scored[a] > mel::MEL_SUB_SHARE * sc[best]) under = true;
+    }
+    // the best rival: a candidate not of the pitch's own ladder (MEL_KIN), as a share of its score. On the grid
+    // |apart - r| < MEL_KIN_SPAN is |grid steps from r| < MEL_KIN_SPAN x MEL_GRID, exactly
+    const float span = mel::MEL_KIN_SPAN * static_cast<float>(mel::MEL_GRID);
     float rival = -1.0f;
     for (int j = 0; j < s_.count; ++j) {
-        const int apart = j - best;
         bool kin = false;
         for (int r = 0; r < kMelKin && !kin; ++r) {
-            const int off = apart - static_cast<int>(std::lround(mel::MEL_KIN[r])) * mel::MEL_GRID;
-            if (off > -s_.kin_steps && off < s_.kin_steps) {
-                kin = true;
-            } else if (off == -s_.kin_steps) {
-                kin = ((s_.kin_edge[best] >> (2 * r)) & 1) != 0;
-            } else if (off == s_.kin_steps) {
-                kin = ((s_.kin_edge[best] >> (2 * r + 1)) & 1) != 0;
-            }
+            const int off = j - best - static_cast<int>(std::lround(mel::MEL_KIN[r])) * mel::MEL_GRID;
+            kin = static_cast<float>(off < 0 ? -off : off) < span;
         }
         if (!kin) rival = std::fmax(rival, sc[j]);
     }
-    s_.rival = rival < 0.0f ? 0.0f : std::fmin(1.0f, rival / sc[best]);
+    s_.rival = under ? 1.0f : rival < 0.0f ? 0.0f : std::fmin(1.0f, rival / sc[best]);
     if (s_.n_levels == s_.hold) {
         std::memmove(s_.levels, s_.levels + 1, static_cast<size_t>(s_.hold - 1) * sizeof(float));
         --s_.n_levels;
@@ -474,58 +173,75 @@ int Melody::choose(const float* spec) {
     return best;
 }
 
-Lead Melody::step(const PitchSpectrum& spec, float dt) {
+// Melody._refine: semitones from candidate `best` to its pitch, the power-weighted mean over its first MEL_IF_PARTIALS
+// partials of where each one's nearest bin reads its IF (over the partial's number), of those within MEL_IF_REACH.
+float Melody::refine(int best, const ResSpectrum& spec) const {
+    float num = 0.0f, den = 0.0f;
+    for (int h = 0; h < kMelIfPartials; ++h) {
+        const int k = s_.nearest[best][h];
+        const float hz = spec.ifreq[k];
+        if (!(hz > 0.0f)) continue;  // NaN off the IF bins (and 0 before a bin has read one)
+        const float off = 12.0f * std::log2(hz / (s_.hz[best] * static_cast<float>(h + 1)));
+        if (std::fabs(off) > mel::MEL_IF_REACH) continue;
+        const float w = spec.mag[k] * spec.mag[k];
+        num += w * off;
+        den += w;
+    }
+    return den > 0.0f ? num / den : 0.0f;
+}
+
+Lead Melody::step(const ResSpectrum& spec, float dt) {
     if (!scores(spec)) {
-        s_.pitch = -1;
+        s_.has_pitch = false;
         s_.rival = 1.0f;
         s_.n_levels = 0;
     } else {
-        s_.pitch = choose(spec.spectrum());
+        const int best = choose(spec.mag);
+        s_.pitch = s_.midi[best] + refine(best, spec);
+        s_.has_pitch = true;
     }
     const float clear = std::fmin(
         1.0f, std::fmax(0.0f, (mel::MEL_RIVAL_NONE - s_.rival) / (mel::MEL_RIVAL_NONE - mel::MEL_RIVAL_FULL)));
     bool held = false;
-    const int p = s_.pitch;
-    if (p >= 0 && s_.last >= 0 && dist(p, s_.last) <= s_.join_u) {
+    const float p = s_.pitch;
+    if (s_.has_pitch && s_.has_last && std::fabs(p - s_.last) <= mel::MEL_JOIN) {
         s_.last = p;  // the line carries on: a slide is followed as it goes
         s_.n_run = 0;
         held = true;
         if (s_.n_recent == s_.steady) {
-            std::memmove(s_.recent, s_.recent + 1, static_cast<size_t>(s_.steady - 1) * sizeof(int));
+            std::memmove(s_.recent, s_.recent + 1, static_cast<size_t>(s_.steady - 1) * sizeof(float));
             --s_.n_recent;
         }
         s_.recent[s_.n_recent++] = p;
         if (s_.has_rest && s_.n_recent == s_.steady) {
-            int lo = s_.recent[0], hi = s_.recent[0];
+            float lo = s_.recent[0], hi = s_.recent[0];
             for (int i = 1; i < s_.n_recent; ++i) {
-                if (s_.mid[s_.recent[i]] < s_.mid[lo]) lo = s_.recent[i];
-                if (s_.mid[s_.recent[i]] > s_.mid[hi]) hi = s_.recent[i];
+                lo = std::fmin(lo, s_.recent[i]);
+                hi = std::fmax(hi, s_.recent[i]);
             }
-            if (dist(hi, lo) <= s_.steady_u) {  // np.ptp(recent) <= MEL_STEADY: settled, the bend lets go
-                if (p != s_.rest_at) {  // (pitch - rest) x k is exactly 0 when the rest is this very pitch
-                    s_.rest += (mid_f(p) - s_.rest) * ease(dt, mel::MEL_RELAX_S);
-                    s_.rest_at = -1;
-                }
+            if (hi - lo <= mel::MEL_STEADY) {  // np.ptp(recent) <= MEL_STEADY: settled, the bend lets go
+                s_.rest += (p - s_.rest) * ease(dt, mel::MEL_RELAX_S);
             }
         }
-    } else if (p >= 0) {
-        if (s_.n_run > 0 && dist(p, s_.run[s_.n_run - 1]) > s_.join_u) s_.n_run = 0;
+    } else if (s_.has_pitch) {
+        if (s_.n_run > 0 && std::fabs(p - s_.run[s_.n_run - 1]) > mel::MEL_JOIN) s_.n_run = 0;
         if (s_.n_run < kMelMaxRun) s_.run[s_.n_run++] = p;
         if (s_.n_run >= s_.hold) {  // a new note
             new_note(s_.run[0]);
             const int keep = std::min(s_.n_run, s_.steady);  // deque(run, maxlen=steady)
-            std::memcpy(s_.recent, s_.run + (s_.n_run - keep), static_cast<size_t>(keep) * sizeof(int));
+            std::memcpy(s_.recent, s_.run + (s_.n_run - keep), static_cast<size_t>(keep) * sizeof(float));
             s_.n_recent = keep;
             s_.last = s_.run[s_.n_run - 1];
+            s_.has_last = true;
             s_.n_run = 0;
             held = true;
             ++s_.notes;
         }
     } else {
         s_.n_run = 0;
-        if (s_.weight < 0.05f) s_.last = -1;  // a breath keeps the line; silence ends it
+        if (s_.weight < 0.05f) s_.has_last = false;  // a breath keeps the line; silence ends it
     }
-    if (held && s_.last >= 0) {
+    if (held && s_.has_last) {
         s_.since_note += dt * clear;
     }
     bool sounding = true;
@@ -539,11 +255,9 @@ Lead Melody::step(const PitchSpectrum& spec, float dt) {
     s_.weight += (target - s_.weight) * ease(dt, tau);
     Lead out;
     out.weight = s_.weight;
-    if (s_.last >= 0 && s_.has_rest && s_.has_note_centre) {
-        const float last = mid_f(s_.last);
-        out.note = s_.rest_at >= 0 && s_.note_centre_at >= 0 ? fold_exact(s_.rest_at, s_.note_centre_at)
-                                                              : fold(s_.rest - s_.note_centre);
-        out.bend = std::fmin(mel::MEL_BEND_RANGE, std::fmax(-mel::MEL_BEND_RANGE, last - s_.rest));
+    if (s_.has_last && s_.has_rest && s_.has_note_centre) {
+        out.note = fold(s_.rest - s_.note_centre);
+        out.bend = std::fmin(mel::MEL_BEND_RANGE, std::fmax(-mel::MEL_BEND_RANGE, s_.last - s_.rest));
     }
     s_.lead = out;
     return out;
@@ -555,33 +269,15 @@ float Melody::fold(float apart) {  // melody._fold
     return std::fmin(mel::MEL_RANGE, std::fmax(-mel::MEL_RANGE, apart));
 }
 
-// _fold(pitch a - pitch b) for two grid pitches, as the Python's doubles (a note centre that has not moved off the grid can
-// sit exactly MEL_MAX_STEP from the rest, where float32 would fold the other way). Every step is exact in float64 too:
-// the difference is a multiple of 2^-47 under 33 in magnitude, and so is it minus 12.
-float Melody::fold_exact(int a, int b) const {
-    int64_t apart = s_.mid[a] - s_.mid[b];
-    const int64_t octave = int64_t{12} << 56;
-    while (apart > s_.max_step_u) apart -= octave;
-    while (apart < -s_.max_step_u) apart += octave;
-    return std::fmin(mel::MEL_RANGE, std::fmax(-mel::MEL_RANGE, std::ldexp(static_cast<float>(apart), -56)));
-}
-
-void Melody::new_note(int start) {
+void Melody::new_note(float start) {
     // the note centre takes in where the note just held rested, for as long as it led; the new one rests at `start`
     if (!s_.has_note_centre || !s_.has_rest) {
-        s_.note_centre = mid_f(start);
-        s_.note_centre_at = start;
+        s_.note_centre = start;
         s_.has_note_centre = true;
     } else {
-        const float k = ease(s_.since_note, mel::MEL_CENTRE_TAU_S);
-        const bool same = s_.rest_at >= 0 && s_.rest_at == s_.note_centre_at;
-        if (k != 0.0f && !same) {  // else the step is exactly 0 (no time led, or already there)
-            s_.note_centre += (s_.rest - s_.note_centre) * k;
-            s_.note_centre_at = -1;
-        }
+        s_.note_centre += (s_.rest - s_.note_centre) * ease(s_.since_note, mel::MEL_CENTRE_TAU_S);
     }
-    s_.rest = mid_f(start);
-    s_.rest_at = start;
+    s_.rest = start;
     s_.has_rest = true;
     s_.since_note = 0.0f;
 }
