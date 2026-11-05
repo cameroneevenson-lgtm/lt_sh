@@ -65,6 +65,19 @@ bool res_design(int rate, ResDesign& d);
 // Bin k's centre in Hz, ResDesign.f[k] (the same at every rate).
 float res_bin_hz(int k);
 
+// What the event detector's band table reads of the design, without the whole ResDesign table (4 kB) on a stack: the
+// design's integers at one rate (resonator.design's hop, n_stages, n_sub, sub_len, n_air, bins) ...
+struct ResLayout {
+    int hop = 0, n_stages = 0, n_sub = 0, sub_len = 0, n_air = 0, n_bins = 0;
+};
+bool res_layout(int rate, ResLayout& out);
+// ... and one bin's numbers in double (Design.f, .stage, .sub_band, .delay_s); false for a refused rate or a bin out of range.
+struct ResBinInfo {
+    double hz, delay_s;
+    int stage, sub_band;
+};
+bool res_bin_info(int rate, int k, ResBinInfo& out);
+
 // A prph_mic_curve.h-style table (n_bands linear multipliers on log bands lo..hi) at the n frequencies hz: in dB against
 // log frequency between the band centres, flat beyond them (build_mic_curve_bins' rule). Run once at init.
 void mic_curve_at(const float* curve, int n_bands, float lo_hz, float hi_hz, const float* hz, int n, float* out);

@@ -55,6 +55,7 @@ double bin_hz(int k) {
 
 // One bin of the design table (a row of ResDesign).
 struct Bin {
+    double hz, delay_s;  // the centre and the envelope's mean delay 2 / ((1 - r) fs), in double (resonator.Design.delay_s)
     float f, fs, p_re, p_im, g, rho;
     int stage, sub_band;
     bool dc_zero, if_bin;
@@ -92,6 +93,8 @@ Bin design_bin(int rate, int n_stages, int k) {
             if (edges[j] <= f) band = j;
     }
     Bin b;
+    b.hz = f;
+    b.delay_s = 2.0 / (omr * fs);
     b.f = static_cast<float>(f);
     b.stage = stage;
     b.fs = static_cast<float>(fs);
@@ -107,6 +110,21 @@ Bin design_bin(int rate, int n_stages, int k) {
 }  // namespace
 
 float res_bin_hz(int k) { return static_cast<float>(bin_hz(k)); }
+
+bool res_layout(int rate, ResLayout& out) {
+    Layout l;
+    if (!design_layout(rate, l)) return false;
+    out = ResLayout{l.hop, l.n_stages, l.n_sub, l.sub_len, l.n_air, l.n_bins};
+    return true;
+}
+
+bool res_bin_info(int rate, int k, ResBinInfo& out) {
+    Layout l;
+    if (!design_layout(rate, l) || k < 0 || k >= l.n_bins) return false;
+    const Bin b = design_bin(rate, l.n_stages, k);
+    out = ResBinInfo{b.hz, b.delay_s, b.stage, b.sub_band};
+    return true;
+}
 
 bool res_design(int rate, ResDesign& d) {
     Layout l;

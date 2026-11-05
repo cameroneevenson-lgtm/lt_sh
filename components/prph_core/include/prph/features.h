@@ -5,14 +5,12 @@
 
 #include <cstdint>
 
+#include "prph/events.h"
 #include "prph_constants.h"
 
 namespace prph {
 
-constexpr int kMaxTicks = 36;
-constexpr int kMaxEchoes = 36;
 constexpr int kMaxGroove = 16;
-constexpr int kMaxWideAt = 1 + wide_hits::WIDE_MAX_PARTIALS;  // a wide hit's centre, then its partials
 
 struct Features {
     float levels[3] = {0.0f, 0.0f, 0.0f};  // bass, mid, treble, 0..1
@@ -24,12 +22,11 @@ struct Features {
     float phase = 0.0f;
     float t = 0.0f;  // seconds since the show lit
     float lift[3] = {0.0f, 0.0f, 0.0f};
-    int n_ticks = 0;
-    float ticks[kMaxTicks][2] = {};  // (x along the strip, strength)
-    int n_echoes = 0;
-    float echoes[kMaxEchoes][2] = {};
+    int n_events = 0;                   // events.EventDetector: this frame's heard events (docs/M3B_PLAN.md; prph::Events fills them since step D1) ...
+    Event events[kMaxEvents] = {};
+    int n_echoes = 0;                   // ... and the other strip's strikes (PC stereo only: 0 on the device)
+    Event echoes[kMaxEvents] = {};
     float entrance = 0.0f;
-    float crash = 0.0f;
     float pulse[3] = {0.0f, 0.0f, 0.0f};
     float perc_share = 0.0f;
     float key_turn = 0.0f;
@@ -41,9 +38,6 @@ struct Features {
     float melody_weight = 0.0f;
     float melody_note = 0.0f;
     float melody_bend = 0.0f;
-    float wide = 0.0f;  // wide_hits: this frame's wideband hit strength (0 = none) ...
-    int n_wide_at = 0;
-    float wide_at[kMaxWideAt][2] = {};  // ... and where it sparks as (x, strength): the centre first, then its partials
     float phase_sure = 1.0f;  // the beat clock's phase confidence 0..1 (tempo.Heard.phase_sure): the beat spark's brightness
     float cross_bpm = 0.0f;    // polyrhythm: the cross layer's beats a minute (0 = none): the second pulse's cadence ...
     float cross_phase = 0.0f;  // ... 0..1 within the cross beat (runs on at cross_bpm between analyses, held short of it) ...
@@ -51,9 +45,9 @@ struct Features {
     float cross_x = 0.5f;      // ... and where it plays along the strip, 0..1
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 31 as
-// of 2026-11-04 (lock added, then renamed phase_sure; the four cross_* fields; checked with dataclasses.fields), less
-// melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 30;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 28 as
+// of 2026-11-04 (M3b: events and echoes in place of ticks, echoes, crash, wide and wide_at; checked with
+// dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 27;
 
 }  // namespace prph

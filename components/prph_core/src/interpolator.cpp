@@ -58,7 +58,6 @@ bool Interpolator::at(float t, Features& out) {
         r.mood = lerp(prev_.mood, cur_.mood, u);
         r.perc_share = lerp(prev_.perc_share, cur_.perc_share, u);
         r.centroid = lerp(prev_.centroid, cur_.centroid, u);
-        r.crash = lerp(prev_.crash, cur_.crash, u);
         r.entrance = lerp(prev_.entrance, cur_.entrance, u);
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
@@ -81,11 +80,9 @@ bool Interpolator::at(float t, Features& out) {
         r.hit = cur_.hit * std::exp(-since / tempo::HIT_TAU_S);
     }
     if (delivered_) {
-        // EVENT: ticks, echoes and the wideband hit are drawn once, on the first draw after their analysis.
-        r.n_ticks = 0;
+        // EVENT: the events and their echoes are drawn once, on the first draw after their analysis.
+        r.n_events = 0;
         r.n_echoes = 0;
-        r.wide = 0.0f;
-        r.n_wide_at = 0;
     }
     delivered_ = true;
     r.t = t;

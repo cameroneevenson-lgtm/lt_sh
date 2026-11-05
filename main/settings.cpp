@@ -177,7 +177,6 @@ prph::Config core_config() {
     // The look: Cameron's live PC config ([wled] in prph_strk's config.toml, the "live" parity variant).
     c.draw_fps = s.draw_fps;
     c.brightness = s.brightness;
-    c.wide_window = 512;
     c.silence_gate = s.silence_gate;  // device only: the room's noise floor is silence
     return c;
 }

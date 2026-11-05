@@ -144,7 +144,7 @@ std::atomic<uint32_t> g_fps{0};           // frames put on the wire in the last 
 // and after: about 2 us a task), so interference (another task's delta) and the task's own work (its run time equals the
 // wall time) tell apart. An analysis event names the three stages furthest over their running (last second's) average;
 // a draw event carries the iteration's segments (lock, begin, render incl. push, end = the transmit wait) and the content
-// it rendered (ticks, echoes, mood, hit, crash). The last kEvents of each kind stay (/status hybrid.show.events) with
+// it rendered (events, echoes, mood, hit). The last kEvents of each kind stay (/status hybrid.show.events) with
 // counts by kind and cause, and per stage how often it ran over twice its average in any analysis. No heap: the task
 // snapshot comes from status.cpp's static array.
 constexpr uint32_t kAnalysisSpikeUs = 15000;
@@ -171,7 +171,7 @@ struct Event {
     int8_t stage[kEvStages];                     // analysis: stages by excess over their average (-1 = none)
     uint32_t stage_us[kEvStages], stage_avg[kEvStages];
     uint32_t seg[4];                                             // draw: lock, begin, render, end
-    int16_t n_ticks, n_echoes, mood_c, hit_c, crash_c;  // draw: the content, x100 for the floats
+    int16_t n_events, n_echoes, mood_c, hit_c;  // draw: the content, x100 for the floats
     int n;
     int idx[kEvTop];
     uint32_t us[kEvTop];
@@ -281,11 +281,10 @@ void ev_draw(uint32_t wall_us, const uint32_t seg[4], const prph::Features& f) {
     ev.at_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
     ev.wall_us = wall_us;
     for (int k = 0; k < 4; ++k) ev.seg[k] = seg[k];
-    ev.n_ticks = static_cast<int16_t>(f.n_ticks);
+    ev.n_events = static_cast<int16_t>(f.n_events);
     ev.n_echoes = static_cast<int16_t>(f.n_echoes);
     ev.mood_c = static_cast<int16_t>(f.mood * 100.0f);
     ev.hit_c = static_cast<int16_t>(f.hit * 100.0f);
-    ev.crash_c = static_cast<int16_t>(f.crash * 100.0f);
     ev_push(g_ev_draw, ev, ev_tasks(g_ts1, g_draw_task, ev));
 }
 
@@ -330,11 +329,10 @@ void events_json(JsonW& j) {
                 j.arr("seg");
                 for (int i = 0; i < 4; ++i) j.kv(nullptr, static_cast<unsigned long>(ev.seg[i]));
                 j.end_arr();
-                j.kv("ticks", static_cast<int>(ev.n_ticks));
+                j.kv("events", static_cast<int>(ev.n_events));
                 j.kv("echoes", static_cast<int>(ev.n_echoes));
                 j.kvf("mood", ev.mood_c * 0.01f, 2);
                 j.kvf("hit", ev.hit_c * 0.01f, 2);
-                j.kvf("crash", ev.crash_c * 0.01f, 2);
             }
             j.obj("ran");
             for (int i = 0; i < ev.n; ++i) {

@@ -4,19 +4,22 @@ Portable C++17 core of the ESP32 port of the WLED show (`docs/ESP32_PORT_PLAN.md
 stays the reference; this is checked against it frame by frame.
 
 Rules: `float` for the signal path. `double` only where a time must follow the Python's float64 to the frame: the
-clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Mood, Entrance, Ticks: the same
-`now += dt` and the same tests, against the `*_F64` constants) and the wide hits' spark times. No allocation after
+clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Mood, Entrance: the same
+`now += dt` and the same tests, against the `*_F64` constants), the effects' spark times, and the event detector's band
+table and centroid (`events.cpp`: once at init and once per fired event). No allocation after
 `Core::init` (the analysers live in `Core`, the draw state and the FFT scratch in `Buffers`), no ESP-IDF or FreeRTOS
 includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants come from the generated
 `prph_constants.h` and `prph_mic_curve.h`; never edit or retype them.
 
 ## Layout
 - `include/prph/`: `core.h` (the firmware's API: init, restart, feed/analyse/push per hop, render per draw; its
-  header says how to call it), `buffers.h`, `config.h`, `features.h` (POD mirror of `wled_types.Features`), one header
-  per ported module (analyzer, onset, tempo, kalman, mood, ticks, timbre, harmony, crash_contrast, pitch, wide_hits,
-  effects, inertia, interpolator, output, resonator), `fft.h` (own radix-2 real FFT, 512, 1024 and 2048).
+  header says how to call it), `buffers.h`, `config.h`, `features.h` (POD mirror of `wled_types.Features`), `events.h` (`prph::Event`, the one-flash
+  contract of `docs/M3B_PLAN.md`, and `prph::Events`, the one detector of every heard flash: it reads the bank's
+  sub-block band powers and replaces the old ticks, wide hits and crash), one header
+  per ported module (analyzer, onset, tempo, kalman, mood, events, timbre, harmony, contrast, pitch,
+  effects, inertia, interpolator, output, resonator), `fft.h` (own radix-2 real FFT, 1024 and 2048).
   `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md): `Core` runs it beside the FFTs and reads it each
-  analysis, and nothing reads it yet (the plan's dual path, M1-M6).
+  analysis; the melody (M2) and the event detector (M3b) read it, the rest still read the FFTs (the plan's dual path, M1-M6).
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
   against "none is the beat", fixed at 8 candidates a window); `effects` draws the ticks and echoes as collapsing
   Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
@@ -30,8 +33,7 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 ## The look
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat
 clock (the only clock, EPDA association) and the groove, the rainbow, the music's colours, the melody glow, the interlaced
-and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, the beat spark), the
-wide hits, and the locked dither in the output stage. `Config` keeps only the
+and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, the beat spark), and the locked dither in the output stage. `Config` keeps only the
 installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the timbre bands, the
 silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
 picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 1 (since 2026-11-04), as every parity run does.

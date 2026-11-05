@@ -32,13 +32,14 @@ inline void loud_features(int k, prph::Features& f) {
     f.lift[0] = 0.6f;
     f.lift[1] = 0.4f;
     f.lift[2] = 0.3f;
-    f.n_ticks = kTicks;
+    f.n_events = kTicks;  // M3b: the ticks are narrow sharp strikes (events), drawn as today's ticks were
     uint32_t seed = 0x9E3779B9u;
     for (int i = 0; i < kTicks; ++i) {
         seed = seed * 1664525u + 1013904223u;
-        f.ticks[i][0] = static_cast<float>(seed >> 8) / 16777216.0f;
+        f.events[i].at = static_cast<float>(seed >> 8) / 16777216.0f;
         seed = seed * 1664525u + 1013904223u;
-        f.ticks[i][1] = 0.3f + 0.5f * (static_cast<float>(seed >> 8) / 16777216.0f);
+        f.events[i].strength = 0.3f + 0.5f * (static_cast<float>(seed >> 8) / 16777216.0f);
+        f.events[i].sharp = 1.0f;
     }
     f.pulse[0] = 0.7f;
     f.pulse[1] = 0.5f;

@@ -67,7 +67,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 179 constants
+// ---- tempo (prph_strk/tempo.py): 148 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -220,27 +220,6 @@ constexpr float GROOVE_TAU_S = 8.0f;
 constexpr float GROOVE_EVIDENCE = 4.0f;
 constexpr float GROOVE_FLOOR = 0.15f;
 constexpr int GROOVE_MAX = 12;
-// tempo.CRASH_BAND: tuple of 2 floats
-inline constexpr float CRASH_BAND[2] = {6000.0f, 12000.0f};
-constexpr float CRASH_BASE_S = 3.0f;
-constexpr float CRASH_OVER_DB = 9.0f;
-constexpr float CRASH_HOLD_S = 0.1f;
-constexpr float CRASH_FLOOR_DB = 40.0f;
-constexpr float CRASH_FULL_DB = 18.0f;
-constexpr float CRASH_STRIKE_DB = 15.0f;
-constexpr float CRASH_STRIKE_PRE_S = 0.1f;
-constexpr float CRASH_STRIKE_RING_DB = 6.0f;
-constexpr float CRASH_STRIKE_RING_S = 0.12f;
-constexpr float CRASH_STRIKE_FALL_DB = 24.0f;
-constexpr float CRASH_RELEASE_S = 0.3f;
-constexpr float CRASH_DROP_DB = 9.0f;
-constexpr float CRASH_DROP_AFTER_S = 0.1f;
-constexpr float CRASH_FLAT_MIN = 0.1f;
-// tempo.CRASH_AIR_BAND: tuple of 2 floats
-inline constexpr float CRASH_AIR_BAND[2] = {10000.0f, 16000.0f};
-// tempo.CRASH_SIB_BAND: tuple of 2 floats
-inline constexpr float CRASH_SIB_BAND[2] = {5000.0f, 8000.0f};
-constexpr float CRASH_AIR_MIN_DB = -8.0f;
 // tempo.NO_CHROMA: tuple of 12 floats
 inline constexpr float NO_CHROMA[12] = {
     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -264,22 +243,6 @@ inline constexpr float TICK_BANDS[3][2] = {
     {150.0f, 2000.0f},
     {2000.0f, 12000.0f},
 };
-// tempo.TICK_SPLIT: tuple of 3 ints
-inline constexpr int TICK_SPLIT[3] = {4, 16, 16};
-constexpr float TICK_CROSSTALK = 0.2f;
-constexpr float TICK_RATIO = 1.5f;
-constexpr float TICK_FLOOR = 0.08f;
-constexpr float TICK_SPAN_S = 0.5f;
-constexpr double TICK_SPAN_S_F64 = 0.5;
-constexpr float TICK_JITTER = 4.0f;
-constexpr float TICK_GAP_S = 0.06f;
-constexpr double TICK_GAP_S_F64 = 0.06;
-constexpr float TICK_PEAK_TAU_S = 10.0f;
-constexpr float TICK_MIN_SPAN = 1.0f;
-constexpr float TICK_MIN_STRENGTH = 0.1f;
-constexpr float TICK_MASK = 0.05f;
-constexpr float TICK_GROUP_SHARE = 0.5f;
-constexpr int TICK_REACH = 5;
 }  // namespace prph::tempo
 
 // ---- polyrhythm (prph_strk/polyrhythm.py): 19 constants
@@ -502,7 +465,33 @@ constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
 constexpr int WIDE_MAX_PARTIALS = 4;
 }  // namespace prph::wide_hits
 
-// ---- wled_effects (prph_strk/wled_effects.py): 132 constants
+// ---- events (prph_strk/events.py): 22 constants
+namespace prph::events {
+constexpr int EVENT_MAX = 32;
+constexpr int EVENT_AVG = 2;
+constexpr int EVENT_LAG = 4;
+constexpr float EVENT_SPAN_S = 0.5f;
+constexpr float EVENT_RATIO = 1.5f;
+constexpr float EVENT_JITTER = 4.0f;
+constexpr float EVENT_FLOOR = 0.08f;
+constexpr float EVENT_PEAK_TAU_S = 10.0f;
+constexpr float EVENT_MASK = 0.3f;
+constexpr int EVENT_JOIN_GAP = 1;
+constexpr float EVENT_GLIDE_S = 0.1f;
+constexpr int EVENT_GLIDE_BANDS = 1;
+constexpr float EVENT_SPREAD_S = 0.02f;
+constexpr float EVENT_GAP_S = 0.06f;
+constexpr float EVENT_MIN_SPAN = 1.0f;
+constexpr float EVENT_MIN_STRENGTH = 0.1f;
+constexpr int EVENT_SOFT_SUBS = 8;
+constexpr float EVENT_RING_OVER = 0.69f;
+constexpr float EVENT_RING_DROP = 1.04f;
+constexpr float EVENT_RING_MAX_S = 1.0f;
+constexpr float EVENT_FLAT_LO = 0.85f;
+constexpr float EVENT_FLAT_HI = 0.95f;
+}  // namespace prph::events
+
+// ---- wled_effects (prph_strk/wled_effects.py): 112 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -564,50 +553,21 @@ constexpr float SPAN_BRIGHT = 0.6f;
 constexpr float PULSE_DEPTH = 0.65f;
 constexpr float LEVEL_EXPAND_WILD = 3.0f;
 constexpr float PERC_FULL = 0.35f;
-constexpr float RING_WIDTH = 0.15f;
 constexpr float RING_BASE = 0.3f;
 constexpr float RING_MOOD = 0.7f;
 constexpr float DROP_SWELL = 1.2f;
 constexpr float TICK_SIGMA = 0.009f;
 constexpr float TICK_TAU_S = 0.08f;
 constexpr float TICK_FLOOR = 0.6f;
-// wled_effects.TICK_GROUP_X: tuple of 2 floats
-inline constexpr float TICK_GROUP_X[2] = {0.12f, 0.04f};
-constexpr float TICK_FOCUS = 0.9f;
 constexpr float TICK_SURROUND_SIGMA = 0.027f;
 constexpr float TICK_CORE_SIGMA = 0.009f;
 constexpr float TICK_CONSERVE = 2.0f;
-constexpr float CRASH_GAIN = 1.2f;
-constexpr float CRASH_FROM = 0.45f;
-constexpr float CRASH_FULL = 0.85f;
 constexpr float TICK_DIP_MAX = 8.0f;
 constexpr float TICK_CALM_FAVOUR = 0.5f;
-constexpr float WIDE_GAIN = 1.0f;
-constexpr float WIDE_DRAW_FLOOR = 0.6f;
-constexpr float WIDE_SIGMA = 0.014f;
-constexpr int WIDE_QUEUE_MAX = 48;
-// wled_effects.WIDE_HASH: tuple of 3 ints
-inline constexpr int WIDE_HASH[3] = {73, 151, 97};
-constexpr int WIDE_BURST_N = 8;
-constexpr int WIDE_BURST_N_MAX = 14;
-constexpr float WIDE_BURST_FROM_S = 0.005f;
-constexpr float WIDE_BURST_TO_S = 0.025f;
-constexpr float WIDE_BURST_REACH = 0.06f;
-constexpr float WIDE_BURST_REACH_S = 0.02f;
-constexpr float WIDE_BURST_SOFT = 0.5f;
-constexpr float WIDE_BURST_JITTER = 0.8f;
-constexpr float WIDE_GLINT_S = 0.005f;
-constexpr float WIDE_GLINT_AMOUNT = 0.5f;
-// wled_effects.WIDE_PARTIAL_TURNS: tuple of 6 floats
-inline constexpr float WIDE_PARTIAL_TURNS[6] = {-1.0f, 1.0f, -2.0f, 2.0f, -1.5f, 1.5f};
-constexpr float WIDE_PARTIAL_FROM_S = 0.01f;
-constexpr float WIDE_PARTIAL_STEP_S = 0.006f;
-constexpr float SPARK_DUE_EPS_S = 1e-06f;
 constexpr float SURGE_TAU_S = 2.5f;
 constexpr float SURGE_LIFT = 0.9f;
 constexpr float CONTRAST_LIFT = 0.6f;
 constexpr float HIT_SAT = 0.42f;
-constexpr float DIR_HIT_SAT = 0.42f;
 constexpr float DENSE_TAU_SHARE = 0.8f;
 constexpr float DENSE_TAU_MIN = 0.05f;
 constexpr float DENSE_GAP_EASE = 0.25f;
@@ -619,6 +579,13 @@ constexpr float DIR_DARK = 1.5f;
 constexpr float DIR_LIFE_S = 0.6f;
 constexpr int DIR_HITS_MAX = 64;
 constexpr float DIR_EDGE_EPS_S = 1e-06f;
+constexpr float DIR_WIDTH_GAIN = 1.0f;
+constexpr int DIR_N_SOFT = 2;
+constexpr float DIR_COLLAPSE_SOFT_S = 0.12f;
+constexpr float DIR_MATCH_S = 0.001f;
+constexpr float RING_REACH = 0.15f;
+constexpr int RING_N = 1;
+constexpr float DIR_REACH_GROW_S = 0.0f;
 constexpr float BEAT_LEAD = 0.25f;
 constexpr float BEAT_FROM = 0.3f;
 constexpr float BEAT_LEVEL = 0.5f;
@@ -634,7 +601,6 @@ constexpr int TUNED_FPS = 50;
 constexpr float TICK_RISE_S = 0.01f;
 constexpr float TICK_RISE_GAIN = 1.3459001926323562f;  // = (TICK_TAU_S / TICK_RISE_S) ** (TICK_RISE_S / (TICK_TAU_S - TICK_RISE_S))
 constexpr float RING_T = 0.04f;
-constexpr float CRASH_T = 0.06f;
 constexpr float SURGE_T = 0.12f;
 constexpr float MUSIC_HUE_T = 3.141592653589793f;  // = math.pi * MUSIC_HUE_TAU_S
 constexpr float RAINBOW_RISE_S = 0.06f;

@@ -15,9 +15,7 @@ namespace prph {
 namespace {
 
 static_assert(kMaxGroove >= kGrooveMaxPlaces, "Features.groove must hold every groove place");
-static_assert(kMaxTicks >= kTicksMaxBands, "Features.ticks must hold one tick per band");
 static_assert(kAnalyzerWindow <= 2 * kBins2048, "the in-place FFTs run in Buffers.fft_out");
-static_assert(kWideWindow <= static_cast<int>(sizeof(Buffers::frame) / sizeof(float)), "Buffers.frame holds the wide window");
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 constexpr int kFeedChunk = 256;  // feed() scales the samples through a stack block of this many floats
@@ -36,7 +34,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     const int leds = cfg.n_leds[0] + cfg.n_leds[1];
     if (cfg.analysis_hz < 1 || cfg.analysis_hz > 50 || rate % cfg.analysis_hz != 0 || cfg.draw_fps < cfg.analysis_hz ||
         cfg.draw_fps % cfg.analysis_hz != 0 || cfg.n_virtual < 1 || cfg.n_virtual > kMaxVirtual || cfg.n_leds[0] < 0 ||
-        cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.wide_window != kWideWindow || cfg.timbre_bands < 1 ||
+        cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.timbre_bands < 1 ||
         cfg.timbre_bands > kTimbreMaxBands) {
         buf_ = nullptr;
         return false;
@@ -52,8 +50,6 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     if (cfg.mic_curve) {
         build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kAnalyzerWindow, cfg.sample_rate,
                              curve1024_);
-        build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kWideWindow, cfg.sample_rate,
-                             curve512_);
     }
     // the bank (its design checks the rate); the curve at its bin centres and the gain go into its readout
     if (!bank_.init(rate, nullptr, cfg.gain)) {
@@ -97,15 +93,12 @@ void Core::restart() {
     timbre_out_ = TimbreFrame{};
     kalman_.init();
     tempo_.init(&kalman_);
-    ticks_.init();
     harmony_.init();
     renew(entrance_);
     renew(mood_);
-    crash_.init(rate);
+    events_.init(static_cast<int>(rate));
+    prev_fed_open_ = !cfg_.silence_gate;
     melody_.init(frame_s);
-    wide_.init(rate);
-    wide_.set_curve(cfg_.mic_curve ? curve512_ : nullptr);
-    wide_found_ = false;
     contrast_.init(rate);
     bank_.restart();
     spec_ = ResSpectrum{};
@@ -134,26 +127,13 @@ void Core::restart() {
     renew(interp_, frame_s, 1.0f / static_cast<float>(cfg_.draw_fps));
 }
 
-// The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the wide hits step as they come;
-// the raw samples into the bank. With a clock, `acc` (feed's kFeedStages sums) takes each one's time and `t` is the last
-// clock reading.
+// The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the raw samples into the bank.
+// With a clock, `acc` (feed's kFeedStages sums) takes each one's time and `t` is the last clock reading.
 void Core::forward(const float* raw, const float* x, size_t n, int64_t* acc, int64_t& t) {
     analyzer_.feed(x, n);
     if (acc != nullptr) {
         const int64_t now = clock_();
         acc[kStFeedAnalyzer] += now - t;
-        t = now;
-    }
-    WideHit hit;
-    const WideScratch scratch{buf_->frame, buf_->fft_out, buf_->fft_out};
-    // WideHits.step returns the strongest hit of its samples; over several chunks, the first of the strongest
-    if (wide_.step(x, n, scratch, hit) && (!wide_found_ || hit.strength > wide_hit_.strength)) {
-        wide_hit_ = hit;
-        wide_found_ = true;
-    }
-    if (acc != nullptr) {
-        const int64_t now = clock_();
-        acc[kStFeedWide] += now - t;
         t = now;
     }
     bank_.feed(raw, n);
@@ -287,24 +267,25 @@ void Core::analyse(Features& out) {
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
     // the groove is the Kalman clock's, run inside tempo_.step
     if (timed) lt = lap(kStTempo, lt);
-    ticks_.step(spec_.mag, dt_d);
-    if (timed) lt = lap(kStTicks, lt);
+    // the silence gate's open edge (device only): the first hop fed with it open reads real levels against a zeroed history
+    if (fed_open && !prev_fed_open_) events_.drop_history();
+    prev_fed_open_ = fed_open;
+    events_.step(spec_, dt);
+    if (timed) lt = lap(kStEvents, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
     static const float kNoChroma[12] = {};
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
     if (timed) lt = lap(kStHarmony, lt);
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
-    float strongest = 0.0f;                             // max((s for _, s in ticks), default=0.0)
-    for (int i = 0; i < ticks_.n_ticks(); ++i)
-        if (i == 0 || ticks_.tick_strength(i) > strongest) strongest = ticks_.tick_strength(i);
+    float strongest = 0.0f;                             // max((e.strength for e in events if e.ring_s == 0.0), default=0.0)
+    for (int i = 0; i < events_.n_events(); ++i)
+        if (events_.event(i).ring_s == 0.0f && events_.event(i).strength > strongest) strongest = events_.event(i).strength;
     const float mood = mood_.step(rms_db, onset, tempo_.bpm(), tempo_.confidence(), dt_d, strongest, entrance_.level,
-                                  tf.perc_share, ticks_.breadth());
+                                  tf.perc_share, events_.breadth());
     if (timed) lt = lap(kStEntranceMood, lt);
-    const float crash = crash_.step(spectrum, dt);
-    if (timed) lt = lap(kStCrash, lt);
 
-    // the melody on the bank's readout; the wide hits stepped as the samples came
+    // the melody on the bank's readout
     const Lead lead = melody_.step(spec_, dt);
     if (timed) lt = lap(kStMelody, lt);
     contrast_.step(spectrum, rms_db, dt);
@@ -316,7 +297,7 @@ void Core::analyse(Features& out) {
     t -= static_cast<double>(show_epoch_) * kShowRebaseS;
     ++analyses_;
 
-    // strip_features(analyzer, heard, t, lift, heard.ticks), then EspShow's (and WledShow._drawn's) options
+    // strip_features(analyzer, heard, t, lift), then EspShow's (and WledShow._drawn's) options
     Features f;
     for (int i = 0; i < 3; ++i) {
         f.levels[i] = tf.levels[i];
@@ -336,13 +317,9 @@ void Core::analyse(Features& out) {
     f.cross_sure = 0.0f;
     f.cross_x = 0.5f;
     f.t = static_cast<float>(t);
-    f.n_ticks = ticks_.n_ticks();
-    for (int i = 0; i < f.n_ticks; ++i) {
-        f.ticks[i][0] = ticks_.tick_x(i);
-        f.ticks[i][1] = ticks_.tick_strength(i);
-    }
+    f.n_events = events_.n_events();
+    for (int i = 0; i < f.n_events; ++i) f.events[i] = events_.event(i);
     f.entrance = entrance_.level;
-    f.crash = crash;
     f.perc_share = tf.perc_share;
     f.centroid = tf.centroid;
     const ColourTurns turns = colour_turns(harmony);
@@ -355,17 +332,6 @@ void Core::analyse(Features& out) {
     f.melody_weight = lead.weight;
     f.melody_note = lead.note;
     f.melody_bend = lead.bend;
-    if (wide_found_) {  // the hit (WledShow._drawn)
-        f.wide = wide_hit_.strength;
-        f.n_wide_at = 1 + wide_hit_.n_partials;
-        f.wide_at[0][0] = wide_hit_.x_centre;
-        f.wide_at[0][1] = wide_hit_.strength;
-        for (int i = 0; i < wide_hit_.n_partials; ++i) {
-            f.wide_at[1 + i][0] = wide_hit_.partial_x[i];
-            f.wide_at[1 + i][1] = wide_hit_.partial_strength[i];
-        }
-        wide_found_ = false;
-    }
     out = f;
 
     Probe& p = probe_;
@@ -387,9 +353,9 @@ void Core::analyse(Features& out) {
 
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
-        "feed analyzer", "feed wide", "feed bank", "feed copy", "feed total", "gate",     "analyzer",
-        "bank read",     "onsets",    "timbre",    "tempo",     "ticks",      "harmony",  "entrance+mood",
-        "crash",         "melody",    "contrast",  "features",  "analyse total"};
+        "feed analyzer", "feed bank", "feed copy", "feed total", "gate",    "analyzer", "bank read", "onsets",
+        "timbre",        "tempo",     "harmony",   "entrance+mood", "events", "melody",   "contrast",  "features",
+        "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

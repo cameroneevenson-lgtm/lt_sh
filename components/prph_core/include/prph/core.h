@@ -18,7 +18,7 @@
 //
 // The resonator bank (docs/RESONATOR_PLAN.md, M1: the dual path): Core runs prph::Resonators beside the FFTs, fed in feed()
 // (kStFeedBank) and read once per analysis (kStBankRead) into spectrum(); since M2 the melody reads it (the pitch FFT is
-// gone), every other analyser still its FFT. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
+// gone), since M3b the event detector (events.h) does, every other analyser still its FFT. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
 // while the bank keeps running on the room, from the hop after the gate's decision as for the FFTs' zeroed input.
 //
 // Threading: feed and analyse touch only the analysis state (Core's members and Buffers' FFT scratch); push and render
@@ -32,7 +32,7 @@
 //  - the analysis clock (OnsetDetector's now, handed on as a float, and the times the TempoTracker and the Kalman clock
 //    store from it) moves back by kRebaseS (256 s, a power of two: exact) once it passes 2 x kRebaseS, all three
 //    together, so they live in [256, 512) s with the show time's 3e-5 s of grain (a clock 256 s or more in keeps every
-//    frame-to-frame dt exact: Sterbenz). Mood, Entrance and Ticks keep their own double clocks, which need none, and
+//    frame-to-frame dt exact: Sterbenz). Mood and Entrance keep their own double clocks, which need none, and
 //    nothing compares them with it.
 //  - the show time (Features.t, the interpolator, the effect state's frame time, freeze and queued sparks) moves back by
 //    kShowRebaseS (240 s: a whole number of analyses and draws at every rate the port runs) once it passes twice that, so a
@@ -58,7 +58,8 @@
 #include "prph/analyzer.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
-#include "prph/crash_contrast.h"
+#include "prph/contrast.h"
+#include "prph/events.h"
 #include "prph/features.h"
 #include "prph/harmony.h"
 #include "prph/interpolator.h"
@@ -68,9 +69,7 @@
 #include "prph/pitch.h"
 #include "prph/resonator.h"
 #include "prph/tempo.h"
-#include "prph/ticks.h"
 #include "prph/timbre.h"
-#include "prph/wide_hits.h"
 
 namespace prph {
 
@@ -86,7 +85,6 @@ constexpr float kGateHoldS = 1.0f;                      // ... once it has staye
 // anything that preempted the task there).
 enum Stage : int {
     kStFeedAnalyzer,    // feed: Analyzer.feed
-    kStFeedWide,        // feed: WideHits.step
     kStFeedBank,        // feed: Resonators.feed (the bank, on the raw samples)
     kStFeedCopy,        // feed: the gate's ring copy and the gain
     kStFeedTotal,       // feed: the whole call
@@ -96,10 +94,9 @@ enum Stage : int {
     kStOnsets,
     kStTimbre,
     kStTempo,           // TempoTracker.step
-    kStTicks,
     kStHarmony,
-    kStEntranceMood,    // Entrance.step, the strongest tick and Mood.step
-    kStCrash,
+    kStEntranceMood,    // Entrance.step, the strongest strike and Mood.step
+    kStEvents,          // Events.step (the one event detector, on the bank's sub-block readout; steps before the Mood)
     kStMelody,
     kStContrast,
     kStFeatures,        // the show time, the Features and the probe
@@ -135,12 +132,12 @@ class Core {
 public:
     // Builds the tables (curves, gamma) and constructs `buf` in place, then restart(). False (and nothing to run) on a
     // Config outside what the port carries: analysis_hz 1..50 dividing sample_rate and draw_fps, n_virtual 1..288, the
-    // two outputs 1..360 LEDs together, wide_window 512, timbre_bands 1..128.
+    // two outputs 1..360 LEDs together, timbre_bands 1..128.
     bool init(const Config& cfg, Buffers& buf);
     // A fresh show (the Python's `_ears()`): show time 0, every analyser, clock and draw state as new. Keeps the tables.
     void restart();
 
-    // Samples (-1..1) in any chunking: times cfg.gain into the analysers' windows; the wide hits step as they arrive.
+    // Samples (-1..1) in any chunking: times cfg.gain into the analysers' windows; .
     void feed(const float* samples, size_t n);
     // One analysis step (1 / analysis_hz s) on what was fed; `out` gets its Features (Features.t its show time).
     void analyse(Features& out);
@@ -196,22 +193,17 @@ private:
     float timbre_history_[kTimbreHistFrames * kTimbreMaxBands];
     KalmanClock kalman_;
     TempoTracker tempo_;
-    Ticks ticks_;
     HarmonyTracker harmony_;
     Entrance entrance_;
     Mood mood_;
-    Crash crash_;
     Melody melody_;
-    WideHits wide_;
-    bool wide_found_ = false;   // the strongest wide hit since the last analysis
-    WideHit wide_hit_{};
+    Events events_;
     Contrast contrast_;
     Resonators bank_;           // the resonator bank (the dual path: read every analysis; the melody reads it, M2)
     ResSpectrum spec_{};
 
     // the mic curve at each spectrum's bins (unity: nullptr); the bank keeps its own in its readout
     float curve1024_[kAnalyzerBins];
-    float curve512_[kWideBins];
 
     // the silence gate
     float gate_buf_[kAnalyzerWindow];   // the latest raw samples, a ring
@@ -219,6 +211,7 @@ private:
     float gate_floor_[kAnalyzerBins];   // the room floor's power at each bin (0: outside the calibrated bands)
     float gate_floor_sum_ = 0.0f;
     bool gate_open_ = false;
+    bool prev_fed_open_ = true;   // the previous hop was fed with the gate open (events_.drop_history on the edge)
     float gate_quiet_s_ = 0.0f;
     float gate_db_ = 0.0f;
 

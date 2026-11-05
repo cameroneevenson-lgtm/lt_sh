@@ -1,6 +1,6 @@
 // prph::Analyzer -- port of light_show.Analyzer (the 3 band levels, the beat pulse, the magnitude spectrum, rms_db),
 // on a 1024-point FFT at 22.05 kHz, with the optional mic-curve multiply the device applies to the spectrum.
-// State lives in AnalyzerState (its own struct); the FFT scratch is the caller's (Buffers.fft_out in place, or Buffers.frame + fft_out).
+// State lives in AnalyzerState (its own struct); the FFT scratch is the caller's (Buffers.fft_out, in place).
 //
 // Per analysis step:  feed(hop samples, already times MIC_GAIN)  ->  step(dt, scratch)  ->  read the accessors.
 // spectrum() is the shared, read-only view for the Listener, Contrast and the other consumers: kAnalyzerBins
@@ -25,7 +25,7 @@ void build_mic_curve_bins(const float* curve, int n_bands, float lo_hz, float hi
                           float* out);
 
 // FFT scratch, pointing into the caller's buffers (frame >= 1024 floats, work >= RealFft<1024>::kScratchFloats,
-// out >= 2 * kAnalyzerBins). May alias Buffers.fft_out in place, or Buffers.frame + fft_out; used only inside step().
+// out >= 2 * kAnalyzerBins). May alias Buffers.fft_out in place; used only inside step().
 struct AnalyzerScratch {
     float* frame;
     float* work;

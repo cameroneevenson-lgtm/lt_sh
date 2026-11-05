@@ -20,9 +20,7 @@ constexpr int kMaxLeds = 360;
 
 struct Buffers {
     // FFT scratch shared by every analyser (each uses it only inside its own step). The FFTs run in place in fft_out:
-    // the windowed frame is written there and RealFft takes it as in, work and out at once. frame is the wide hits'
-    // 512-sample window, which they reuse after their FFT (its rise goes there).
-    float frame[512];
+    // the windowed frame is written there and RealFft takes it as in, work and out at once.
     float fft_out[2 * kBins2048];
 
     // The draw: render's float frame on the virtual pixels, and the finished G R B bytes for the LEDs.

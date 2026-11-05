@@ -7,7 +7,7 @@
 // NaN where there is nothing to read), then draw_fps / analysis_hz {"k":"d",...} lines
 // (draw k at k / draw_fps s) with the finished frame's SHA-1 (G R B wire order) and every pixel's R G B bytes as hex ("rgb").
 // --variant names the look (esp_profile.VARIANTS: only "default" since 2026-11-03, when the look's switches went: the
-// drawing, the wide hits and the locked dither always run); --brightness is the output stage's dimmer.
+// drawing and the locked dither always run); --brightness is the output stage's dimmer.
 // --mic-curve applies prph_mic_curve.h and MIC_GAIN, as esp_profile.py --mic-curve does. --bench prints the mean and worst
 // microseconds per analysis (feed + analyse) and per draw (push + render) to stderr, and the two state sizes.
 // --profile times feed and analyse stage by stage (Core::set_clock) and prints a mean/max table to stderr, with the draws'
@@ -105,10 +105,9 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "phase", x.phase);
     put_f(f, "t", x.t);
     put_arr(f, "lift", x.lift, 3);
-    put_rows(f, "ticks", &x.ticks[0][0], x.n_ticks, 2);
-    put_rows(f, "echoes", &x.echoes[0][0], x.n_echoes, 2);
+    put_rows(f, "events", reinterpret_cast<const float*>(x.events), x.n_events, prph::kEventFloats);
+    put_rows(f, "echoes", reinterpret_cast<const float*>(x.echoes), x.n_echoes, prph::kEventFloats);
     put_f(f, "entrance", x.entrance);
-    put_f(f, "crash", x.crash);
     put_arr(f, "pulse", x.pulse, 3);
     put_f(f, "perc_share", x.perc_share);
     put_f(f, "key_turn", x.key_turn);
@@ -119,8 +118,6 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "melody_weight", x.melody_weight);
     put_f(f, "melody_note", x.melody_note);
     put_f(f, "melody_bend", x.melody_bend);
-    put_f(f, "wide", x.wide);
-    put_rows(f, "wide_at", &x.wide_at[0][0], x.n_wide_at, 2);
     put_f(f, "phase_sure", x.phase_sure);
     put_f(f, "cross_bpm", x.cross_bpm);
     put_f(f, "cross_phase", x.cross_phase);
@@ -137,7 +134,7 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     std::fprintf(f, ",\"chord\":\"%s\"", name);
     key_name(p.harmony.key, name, sizeof name);
     std::fprintf(f, ",\"key\":\"%s\"", name);
-    std::fputs(",\"events\":[", f);
+    std::fputs(",\"clock_events\":[", f);
     for (int i = 0; i < p.n_events; ++i) std::fprintf(f, "%s\"%s\"", i ? "," : "", event_name(p.events[i]));
     std::fputc(']', f);
     put_f(f, "melody_pitch", p.melody_pitch);

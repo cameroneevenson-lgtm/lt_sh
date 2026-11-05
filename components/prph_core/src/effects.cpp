@@ -8,17 +8,18 @@
 //      calm sway (only the beat moves them: lines are lights)
 //   3. base_hue (the music's colour, on a circular spring), then rainbow_hue
 //   4. drawn_shadows (the shadows' spring and the sprung beat)
-//   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the beat ring (in the chase's own hue,
-//      hit_colours), the saturation scale and the brightness ceiling by the energy
+//   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the saturation scale and the brightness
+//      ceiling by the energy
 //   6. apply_melody_glow (the glow, its ring taken back from beside it, then its light painted over the picture), then
-//      apply_ticks (update_hit_tau, the crash flash, tick_glow (the wide hits' sparks), step_dir_hits, the sparks' ring,
-//      dir_light's dark lobes, then the brightest light); the two share take_back
+//      apply_ticks (update_hit_tau, step_dir_hits (the events' strikes and top-ups, the echoes, the cross landing), dir_light:
+//      every flash a Dirichlet kernel, the clock's (beat spark, cross spark, beat ring) stateless per draw; the dark lobes
+//      darken the picture, then the brightest light is added)
 //   7. drop_accent (the swell, sprung), _final (a pixel over full scaled down whole) and the clip.
 //
-// The drawing has no options (2026-11-03): it always runs on springs (inertia.h): the beat ring, crash, drop lift and
-// swell, the colour (a circular spring), where the shadows are drawn, and the tick glow behind a rise buffer; every flash
-// takes the picture's own colour; hits combine by max and fade faster as they come faster. The wide hits' interlaced
-// sparks go through one time-keyed queue (state.pending), drawn on the draw frame nearest their time.
+// The drawing has no options (2026-11-03): it always runs on springs (inertia.h): the beat ring's strength, drop lift and
+// swell, the colour (a circular spring) and where the shadows are drawn; every flash takes the picture's own colour; flashes
+// combine by max and fade faster as they come faster. Every flash is a DirHit (docs/M3B_PLAN.md 1.4): its kernel's reach, N and
+// collapse from the event, its age counted from `key` (the strike's peak), its life from `born`.
 //
 // Not bit for bit with the Python (docs/RENDER_LUT_PLAN.md, W6): the per-pixel Gaussians read a table (gauss(), 5.4e-7 at
 // most) and the divides by constants are multiplies by their reciprocals; every decision is still the Python's.
@@ -88,8 +89,6 @@ inline float gauss(float u) {
 }
 
 // The divides by constants as multiplies (an ulp each, 2d).
-constexpr float kInvRingWidth = 1.0f / W::RING_WIDTH;
-constexpr float kInvCrashSpan = 1.0f / (W::CRASH_FULL - W::CRASH_FROM);
 constexpr float kInvMelodyGlowSigma = 1.0f / W::MELODY_GLOW_SIGMA;
 constexpr float kThird = 1.0f / 3.0f;
 
@@ -291,260 +290,20 @@ inline void hit_tint(const EffectState& s, int i, float* out) {
     hsv_to_rgb(s.hit_turn + s.hit_span * s.x[i], W::HIT_SAT, 1.0f, out[0], out[1], out[2]);
 }
 
-// -- ticks -------------------------------------------------------------------------------------------------------------
-
-// wled_effects.tick_focus: each tick's drawn x, pulled TICK_FOCUS of the way to its event's strength-weighted centre (its
-// event: neighbours closer than TICK_GROUP_X, chained).
-void tick_focus(const Features& f, int n, float* drawn_x) {
-    int order[kMaxTicks];
-    for (int k = 0; k < n; ++k) order[k] = k;
-    for (int a = 1; a < n; ++a) {  // a stable sort by x, as Python's sorted()
-        const int v = order[a];
-        int b = a - 1;
-        while (b >= 0 && f.ticks[order[b]][0] > f.ticks[v][0]) {
-            order[b + 1] = order[b];
-            --b;
-        }
-        order[b + 1] = v;
-    }
-    int start = 0;
-    for (int k = 1; k <= n; ++k) {
-        if (k < n) {
-            const float a = f.ticks[order[k - 1]][0], b = f.ticks[order[k]][0];
-            if (b - a <= W::TICK_GROUP_X[(b < 1.0f / 3.0f) ? 0 : 1]) continue;
-        }
-        for (int j = start; j < k; ++j) drawn_x[order[j]] = f.ticks[order[j]][0];
-        if (k - start > 1) {
-            float wsum = 0.0f, xsum = 0.0f;
-            for (int j = start; j < k; ++j) {
-                const float w = npmax(f.ticks[order[j]][1], 1e-6f);
-                wsum += w;
-                xsum += w * f.ticks[order[j]][0];
-            }
-            const float centre = xsum / wsum;
-            for (int j = start; j < k; ++j)
-                drawn_x[order[j]] = centre + (f.ticks[order[j]][0] - centre) * (1.0f - W::TICK_FOCUS);
-        }
-        start = k;
-    }
-}
-
-constexpr float kGlowFlush = 1e-20f;  // a glow this faint is 0 (it cannot show; keeps the any-glow test and denormals out)
-
-// -- wide hits and the spark queue -----------------------------------------------------------------------------------------
-
-inline double dbl(float x) { return static_cast<double>(x); }
-
-// Spark k of burst `count`: `anchor` moved by the fixed hash (WIDE_HASH), up to `reach` either side but never less than
-// TICK_SIGMA, kept on the strip (the other side where it would leave it) and TICK_SIGMA or more from `centre` (if
-// has_centre). With a `side` (+1 or -1) the spark goes that way, between `jitter` x `reach` and `reach` out.
-float scatter(float anchor, int count, int k, float reach, bool has_centre = false, float centre = 0.0f, float side = 0.0f,
-              float jitter = 0.0f) {
-    const int mod = W::WIDE_HASH[2];
-    const int hashed = (count * W::WIDE_HASH[0] + k * W::WIDE_HASH[1]) % mod;
-    float off = static_cast<float>(hashed) / (static_cast<float>(mod - 1) / 2.0f) - 1.0f;
-    if (side != 0.0f) off = std::copysign(jitter + (1.0f - jitter) * std::fabs(off), side);
-    float d = off * reach;
-    if (std::fabs(d) < W::TICK_SIGMA) d = std::copysign(W::TICK_SIGMA, off);
-    float at = (anchor + d >= 0.0f && anchor + d <= 1.0f) ? anchor + d : anchor - d;
-    at = pymin(1.0f, pymax(0.0f, at));
-    if (has_centre && std::fabs(at - centre) < W::TICK_SIGMA) {
-        const float way = (at >= centre) ? 1.0f : -1.0f;
-        const float on = centre + way * W::TICK_SIGMA;
-        at = (on >= 0.0f && on <= 1.0f) ? on : centre - way * W::TICK_SIGMA;
-    }
-    return at;
-}
-
-// The pitch at x along the strip: tempo.x_of_hz turned round (low to high, a third for each of TICK_BANDS).
-float hz_of_x(float x) {
-    int third = static_cast<int>(x * 3.0f);
-    third = (third > 2) ? 2 : (third < 0 ? 0 : third);
-    const float lo = tempo::TICK_BANDS[third][0], hi = tempo::TICK_BANDS[third][1];
-    return lo * std::pow(hi / lo, x * 3.0f - static_cast<float>(third));
-}
-
-// The partials' indices in the order they take their turns: by their octave from the centre at `cx`, read back off the
-// strip and taken to the nearest of WIDE_PARTIAL_TURNS, in that order (a tie keeps the given order).
-void partial_turns(const Features& f, int np, int* order) {
-    const float fc = hz_of_x(f.wide_at[0][0]);
-    int rank[kMaxWideAt];
-    for (int i = 0; i < np; ++i) {
-        const float octave = std::log2(hz_of_x(f.wide_at[1 + i][0]) / fc);
-        int best = 0;
-        float best_d = std::fabs(W::WIDE_PARTIAL_TURNS[0] - octave);
-        for (int j = 1; j < 6; ++j) {
-            const float d = std::fabs(W::WIDE_PARTIAL_TURNS[j] - octave);
-            if (d < best_d) {
-                best = j;
-                best_d = d;
-            }
-        }
-        rank[i] = best;
-        order[i] = i;
-    }
-    for (int a = 1; a < np; ++a) {  // a stable insertion sort by rank
-        const int v = order[a];
-        int b = a - 1;
-        while (b >= 0 && rank[order[b]] > rank[v]) {
-            order[b + 1] = order[b];
-            --b;
-        }
-        order[b + 1] = v;
-    }
-}
-
-// A spark queued at the draw at show time `now` for `t_due`, stored on the draw the Python's float64 show clock lands it
-// on: the first draw j (now + j / draw_fps) with t_due <= its time + half a frame + SPARK_DUE_EPS_S. The Python's draw times
-// are k / draw_fps in float64, so its test is exact to 1e-6 s; here Features.t is a float32, whose grain (3.05e-5 s in
-// [256, 480) after the show rebase) is 30 x SPARK_DUE_EPS_S, and a glint on a half-frame edge (the 25 ms one at 100 fps,
-// four of a 9-glint burst at 200) would land a frame late at random if t_due were compared with the float draw times
-// as it is. On the grid, take_due's test has half a frame of margin either side. Every offset the show schedules is either
-// exactly on a half-frame edge or 1.2e-4 s or more from one at 25-200 fps, so the decision is the Python's.
-double on_draw(const EffectState& s, double now, double t_due) {
-    const double fps = static_cast<double>(s.draw_fps);
-    const double j = std::ceil((t_due - now - dbl(W::SPARK_DUE_EPS_S)) * fps - 0.5);
-    return now + (j > 0.0 ? j : 0.0) / fps;
-}
-
-void enqueue(EffectState& s, double now, double t_due, float x, float amount, float sigma, bool glint) {
-    if (s.pending_n == kQueueMax) {  // past WIDE_QUEUE_MAX the oldest are dropped
-        for (int i = 1; i < kQueueMax; ++i) s.pending[i - 1] = s.pending[i];
-        --s.pending_n;
-    }
-    s.pending[s.pending_n++] = Spark{on_draw(s, now, t_due), x, amount, sigma, glint};
-}
-
-// A wide hit's interlaced sparks in show time (the module's WIDE_* comment): the centre now, the burst's glints
-// outward from 5 to 25 ms on alternate sides, the partials taking turns from 10 ms. Queued earliest first.
-void schedule_interlaced(const Features& f, EffectState& s, int count, float level, float scale) {
-    constexpr int kMax = 1 + W::WIDE_BURST_N_MAX + kMaxWideAt;
-    Spark sp[kMax];
-    int ns = 0;
-    const float cx = f.wide_at[0][0];
-    const int np = ((f.n_wide_at < kMaxWideAt) ? f.n_wide_at : kMaxWideAt) - 1;
-    const double now = dbl(f.t);
-    const float strength = clip01(f.wide);
-    sp[ns++] = Spark{now, cx, W::WIDE_GAIN * level, W::WIDE_SIGMA, false};
-    const int n = W::WIDE_BURST_N + static_cast<int>(std::nearbyint(static_cast<double>(W::WIDE_BURST_N_MAX - W::WIDE_BURST_N) * dbl(strength)));
-    const float reach = W::WIDE_BURST_REACH * (W::WIDE_BURST_SOFT + (1.0f - W::WIDE_BURST_SOFT) * strength);
-    const float glint = W::WIDE_GLINT_AMOUNT * level * pymin(1.0f, W::WIDE_GLINT_S * static_cast<float>(s.draw_fps));
-    for (int k = 0; k < n; ++k) {
-        const double after = dbl(W::WIDE_BURST_FROM_S) + (dbl(W::WIDE_BURST_TO_S) - dbl(W::WIDE_BURST_FROM_S)) * k / (n - 1);
-        const float side = ((count + k) % 2 == 0) ? 1.0f : -1.0f;
-        const float at = scatter(cx, count, k, reach * static_cast<float>(after) / W::WIDE_BURST_REACH_S, true, cx, side,
-                                 W::WIDE_BURST_JITTER);
-        sp[ns++] = Spark{now + after, at, glint, W::TICK_SIGMA, true};
-    }
-    int order[kMaxWideAt];
-    partial_turns(f, np, order);
-    for (int i = 0; i < np; ++i) {
-        const float px = f.wide_at[1 + order[i]][0], ps = f.wide_at[1 + order[i]][1];
-        sp[ns++] = Spark{now + dbl(W::WIDE_PARTIAL_FROM_S) + i * dbl(W::WIDE_PARTIAL_STEP_S), px, W::WIDE_GAIN * ps * scale,
-                         W::TICK_SIGMA, false};
-    }
-    for (int a = 1; a < ns; ++a) {  // sorted by time, stable
-        const Spark v = sp[a];
-        int b = a - 1;
-        while (b >= 0 && sp[b].t_due > v.t_due) {
-            sp[b + 1] = sp[b];
-            --b;
-        }
-        sp[b + 1] = v;
-    }
-    for (int i = 0; i < ns; ++i) enqueue(s, now, sp[i].t_due, sp[i].x, sp[i].amount, sp[i].sigma, sp[i].glint);
-}
-
-// A wide hit this frame: its interlaced sparks queued in show time.
-void schedule_wide(const Features& f, EffectState& s) {
-    if (f.wide <= 0.0f || f.n_wide_at < 1) return;
-    s.bursts += 1;
-    const float cs = f.wide_at[0][1];
-    // every counted hit shows at least WIDE_DRAW_FLOOR bright, as a tick does (TICK_FLOOR); its partials keep their share
-    const float level = W::WIDE_DRAW_FLOOR + (1.0f - W::WIDE_DRAW_FLOOR) * clip01(f.wide);
-    const float scale = (cs > 0.0f) ? level / cs : 0.0f;
-    schedule_interlaced(f, s, s.bursts, level, scale);
-}
-
-// The queued sparks due at the draw at show time `now` (within half a draw frame of it, or past), taken off the queue in the
-// order they were queued. Returns how many (in `due`).
-int take_due(EffectState& s, double now, Spark* due) {
-    if (s.pending_n == 0) return 0;
-    const double edge = now + 0.5 / s.draw_fps + dbl(W::SPARK_DUE_EPS_S);
-    int nd = 0, keep = 0;
-    for (int i = 0; i < s.pending_n; ++i) {
-        if (s.pending[i].t_due <= edge) {
-            due[nd++] = s.pending[i];
-        } else {
-            s.pending[keep++] = s.pending[i];
-        }
-    }
-    s.pending_n = keep;
-    return nd;
-}
-
-// The pixels [lo, hi) a hit's Gaussian of `sigma` at `at` can light: the loops below add nothing past 10 sigma (their
-// d * d > 100 test), and x is i / (n - 1), rising, so that is at +- 10 sigma and a pixel more each side (a margin of a pixel
-// step over float rounding; the test stays in the loop, so the result is the full loop's exactly). An `at` that is not
-// finite, or one pixel: every pixel.
-inline void hit_span(float at, float sigma, int n, int& lo, int& hi) {
-    lo = 0;
-    hi = n;
-    if (n < 2 || !std::isfinite(at)) return;
-    const float last = static_cast<float>(n - 1);
-    const float a = npclip((at - 10.0f * sigma) * last, -2.0f, last + 2.0f);
-    const float b = npclip((at + 10.0f * sigma) * last, -2.0f, last + 2.0f);
-    lo = static_cast<int>(fast_floor(a)) - 1;
-    hi = -static_cast<int>(fast_floor(-b)) + 2;  // ceil(b) + 2: one past the last pixel lit, and one to spare
-    if (lo < 0) lo = 0;
-    if (hi > n) hi = n;
-}
-
-// wled_effects.spark_light: the light of the due sparks of one kind (0 glow, 1 glint) into out, dimmed by the mood as the
-// ticks are: the brightest spark at each pixel, never their sum.
-void spark_light(const Spark* due, int nd, const float* x, int n, float m, int kind, float* out) {
-    const float dim = 1.0f - W::TICK_CALM_FAVOUR * m;
-    for (int k = 0; k < nd; ++k) {
-        if ((due[k].glint ? 1 : 0) != kind) continue;
-        const float scale = due[k].amount * dim;
-        const float sigma = due[k].sigma;
-        const float inv_sigma = 1.0f / sigma;
-        int lo, hi;
-        hit_span(due[k].x, sigma, n, lo, hi);
-        for (int i = lo; i < hi; ++i) {
-            const float d = (x[i] - due[k].x) * inv_sigma;
-            if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22: nothing to add
-            const float v = scale * gauss(d * d);
-            out[i] = (v > out[i]) ? v : out[i];
-        }
-    }
-}
-
-// wled_effects._gather_rising for one pixel: a hit's impulse v into the rise buffer, only what it adds above the light
-// already on its way (the glow, in impulse units: glow x gain), so it tops a pixel up to its own peak and never stacks.
-inline void put_hit(float& inflow, float v, const float* glow, int i, float gain) {
-    v -= glow[i] * gain;
-    if (v > inflow) inflow = v;
-}
-
-// The rise gain that makes every hit peak as high at any afterglow tau (tick_glow's and step_dir_hits').
-inline float rise_gain(float tau) {
-    return (tau == W::TICK_TAU_S) ? W::TICK_RISE_GAIN : 1.0f / inertia::peak_gain(W::TICK_RISE_S, tau);
-}
-
-// -- Dirichlet ticks ---------------------------------------------------------------------------------------------------
+// -- the flashes: Dirichlet kernels ---------------------------------------------------------------------------------------
 //
-// wled_effects.step_dir_hits / dir_light / dirichlet_kernel. A hit's age edge (dropped DIR_LIFE_S after its birth; its
-// edge) fall on draws at every rate; kTimeEdgeS on it, as the float32 reference
-// (esp_profile.f32_time_edges sets DIR_EDGE_EPS_S to it). The kernel runs without libm or a divide per pixel: cos u across
-// the pixels by rotation (u steps by pi dx / DIR_W, a constant cached on n), from the pixel nearest the hit both ways (the
-// kernel is sharpest there, so the rotation's drift is least where it matters); cos(j u) by the Chebyshev recurrence;
-// 1 / (2m + 1) from a table. One sin and one cos per hit per frame.
+// wled_effects.step_dir_hits / land_cross / dir_light / clock_kernels / dirichlet_kernel (docs/M3B_PLAN.md 1.4). Every flash
+// is a collapsing kernel: a heard event's strike (reach, N end and collapse from the event, its age counted from `key`, its
+// life from `born`), a ring top-up of its flash, an echo, the cross beat's landing, and, stateless per draw, the beat spark,
+// the cross spark and the beat ring. A hit's age edge (dropped DIR_LIFE_S after its birth) falls on draws at every rate;
+// kTimeEdgeS on it, as the float32 reference (esp_profile.f32_time_edges sets DIR_EDGE_EPS_S to it). The kernel runs without
+// libm or a divide per pixel: cos u across the pixels by rotation (u steps by pi dx / reach, per kernel: one sin and one cos
+// each, in double), from the pixel nearest the flash both ways (the kernel is sharpest there, so the rotation's drift is least
+// where it matters); cos(j u) by the Chebyshev recurrence; 1 / (2m + 1) from a table.
 
 constexpr float kDirLifeEdge = W::DIR_LIFE_S - kTimeEdgeS;   // a hit at least this old is dropped
-constexpr float kPiOverDirW = kPi / W::DIR_W;
-constexpr float kInvCollapse = 1.0f / W::DIR_COLLAPSE_S;
 constexpr float kInvBeatLead = 1.0f / W::BEAT_LEAD;
+constexpr float kInvCrossLead = 1.0f / W::CROSS_LEAD;
 constexpr int kDirTerms = W::DIR_N + 1;                      // S_m up to m = DIR_N + 1 (the blend's upper kernel)
 struct InvOdd {
     float v[kDirTerms + 1];
@@ -557,20 +316,107 @@ constexpr InvOdd kInvOdd{};                                  // 1 / (2m + 1)
 inline DirHit& dir_hit(EffectState& s, int k) { return s.dir_hits[(s.dir_head + k) % kDirHitsMax]; }
 
 // wled_effects._push_hit: a new hit at the end; past DIR_HITS_MAX the oldest is overwritten.
-void push_hit(EffectState& s, float at, float born, float inflow) {
+void push_hit(EffectState& s, const DirHit& h) {
     if (s.dir_count < kDirHitsMax) {
-        s.dir_hits[(s.dir_head + s.dir_count) % kDirHitsMax] = DirHit{at, born, inflow, 0.0f};
+        s.dir_hits[(s.dir_head + s.dir_count) % kDirHitsMax] = h;
         ++s.dir_count;
     } else {
-        s.dir_hits[s.dir_head] = DirHit{at, born, inflow, 0.0f};
+        s.dir_hits[s.dir_head] = h;
         s.dir_head = (s.dir_head + 1) % kDirHitsMax;
     }
 }
 
-// The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those
-// DIR_LIFE_S old dropped (born in order, so they are the oldest: a prefix), then this frame's born at f.t: a tick at its
-// tick_focus place with TICK_FLOOR + its strength, dimmed by the calm favour; an echo at its own
-// strength. A hit is born with its impulse in its inflow (level 0), so it shows from the next frame.
+// The rise filter's gain that makes every hit peak as high at any afterglow tau.
+inline float rise_gain(float tau) {
+    return (tau == W::TICK_TAU_S) ? W::TICK_RISE_GAIN : 1.0f / inertia::peak_gain(W::TICK_RISE_S, tau);
+}
+
+// wled_effects._strike: a new flash for event `e` heard on the frame at show time `t`: born age_s before it with its filter
+// stepped that age on (as land_cross does), keyed on the strike's peak (t - age - ring_s), the kernel's dials from the event.
+void strike(EffectState& s, const Event& e, float t, float amount, float tau) {
+    const float age = pymin(pymax(0.0f, e.age_s), W::DIR_LIFE_S - 2.0f * kTimeEdgeS);
+    DirHit h;
+    h.inflow = amount;
+    h.level = 0.0f;
+    inertia::rise_decay(h.inflow, h.level, inertia::rise_decay_coeffs(age, W::TICK_RISE_S, tau));
+    const float sharp = clip01(e.sharp);
+    h.at = e.at;
+    h.born = t - age;
+    h.reach = pymax(W::DIR_W, W::DIR_WIDTH_GAIN * e.width);
+    h.n_end = static_cast<float>(W::DIR_N_SOFT) + static_cast<float>(W::DIR_N - W::DIR_N_SOFT) * sharp;
+    h.collapse_s = W::DIR_COLLAPSE_S + W::DIR_COLLAPSE_SOFT_S * (1.0f - sharp);
+    h.key = t - age - e.ring_s;
+    push_hit(s, h);
+}
+
+// wled_effects.top_up: a ring top-up: the newest live flash at the event's place whose strike peaked at t - age_s - ring_s
+// (within DIR_MATCH_S) gets only what `amount` adds above the light already on its way (the undrained impulse plus its level,
+// in impulse units: level x gain), and its life restarts at the top-up (`born`; `key`, so its collapse, stays).
+bool top_up(EffectState& s, const Event& e, float t, float amount, float gain) {
+    const float key = t - e.age_s - e.ring_s;
+    for (int k = s.dir_count - 1; k >= 0; --k) {
+        DirHit& h = dir_hit(s, k);
+        if (h.at == e.at && std::fabs(h.key - key) < W::DIR_MATCH_S) {
+            h.inflow = pymax(h.inflow, amount - h.level * gain);
+            h.born = t - pymax(0.0f, e.age_s);
+            return true;
+        }
+    }
+    return false;
+}
+
+inline float cross_place(const Features& f) { return pymin(1.0f - W::CROSS_EDGE, pymax(W::CROSS_EDGE, f.cross_x)); }
+
+inline bool shadows_ride_beat(const Features& f) { return f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN; }
+
+// wled_effects.land_cross: when cross_phase has wrapped since the last draw, a hit at cross_place, CROSS_LAND x cross_sure
+// bright and born at the beat's own time (its filter stepped the phase already run on). Nothing while cross_sure is 0 or the
+// shadows are off the beat; the wrap is still tracked.
+void land_cross(const Features& f, float gain, EffectState& s) {
+    if (f.cross_bpm <= 0.0f) {
+        s.have_cross_last = false;
+        s.cross_bpm_last = 0.0f;
+        return;
+    }
+    const float phase = clip01(f.cross_phase);
+    bool have = s.have_cross_last;
+    const float last = s.cross_last;
+    if (std::fabs(f.cross_bpm - s.cross_bpm_last) > W::CROSS_NEW_TEMPO * s.cross_bpm_last) have = false;   // a new layer
+    s.cross_last = phase;
+    s.have_cross_last = true;
+    s.cross_bpm_last = f.cross_bpm;
+    if (!have || last - phase <= W::CROSS_WRAP || clip01(f.cross_sure) <= 0.0f || !shadows_ride_beat(f)) return;
+    const float age = pymin(phase * 60.0f / f.cross_bpm, W::DIR_LIFE_S - 2.0f * kTimeEdgeS);
+    DirHit h;
+    h.inflow = gain * W::CROSS_LAND * clip01(f.cross_sure);
+    h.level = 0.0f;
+    inertia::rise_decay(h.inflow, h.level, inertia::rise_decay_coeffs(age, W::TICK_RISE_S, s.hit_tau));
+    h.at = cross_place(f);
+    h.born = f.t - age;
+    h.key = h.born;
+    push_hit(s, h);
+}
+
+// The afterglow for this frame (s.hit_tau): DENSE_TAU_SHARE of the eased gap between frames carrying a strike (a heard
+// event's, not a ring top-up, or an echo), DENSE_TAU_MIN..TICK_TAU_S. A pause counts as a long gap at once.
+void update_hit_tau(const Features& f, EffectState& s) {
+    const int ne = (f.n_events < kMaxEvents) ? f.n_events : kMaxEvents;
+    bool strike_now = f.n_echoes > 0;
+    for (int k = 0; k < ne && !strike_now; ++k) strike_now = (f.events[k].ring_s == 0.0f);
+    if (strike_now) {
+        if (s.have_hit_last && f.t > s.hit_last_t) s.hit_gap += (f.t - s.hit_last_t - s.hit_gap) * W::DENSE_GAP_EASE;
+        s.hit_last_t = f.t;
+        s.have_hit_last = true;
+    }
+    const float gap = s.have_hit_last ? pymax(s.hit_gap, f.t - s.hit_last_t) : s.hit_gap;
+    s.hit_tau = pymin(W::TICK_TAU_S, pymax(W::DENSE_TAU_MIN, W::DENSE_TAU_SHARE * gap));
+}
+
+// The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those DIR_LIFE_S
+// past their `born` dropped (a top-up moves `born`, so any hit, not only the oldest; the rest keep their order), the cross
+// beat's landing, then this frame's events: a strike (ring_s 0) born where it peaked with TICK_FLOOR + strength, dimmed by the
+// calm favour; a ring top-up tops its live flash up to its strength (dimmed, no floor) and restarts its life, or, its flash
+// gone, is drawn as a strike at that strength; an echo at its own strength, no floor, no dim.
 void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
     const float tau = s.hit_tau;
     if (s.dir_count > 0 && dt > 0.0f) {
@@ -580,26 +426,32 @@ void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
             inertia::rise_decay(h.inflow, h.level, rd);
         }
     }
-    while (s.dir_count > 0 && !(f.t - s.dir_hits[s.dir_head].born < kDirLifeEdge)) {
-        s.dir_head = (s.dir_head + 1) % kDirHitsMax;
-        --s.dir_count;
+    int keep = 0;
+    for (int k = 0; k < s.dir_count; ++k) {
+        if (f.t - dir_hit(s, k).born < kDirLifeEdge) {
+            if (keep != k) dir_hit(s, keep) = dir_hit(s, k);
+            ++keep;
+        }
     }
-    const int nt = (f.n_ticks < kMaxTicks) ? f.n_ticks : kMaxTicks;
-    const int ne = (f.n_echoes < kMaxEchoes) ? f.n_echoes : kMaxEchoes;
-    if (nt == 0 && ne == 0) return;
+    s.dir_count = keep;
     const float gain = rise_gain(tau);
     const float dim = 1.0f - W::TICK_CALM_FAVOUR * m;
-    float drawn[kMaxTicks];
-    tick_focus(f, nt, drawn);
-    for (int k = 0; k < nt; ++k) {
-        const float strength = f.ticks[k][1];
-        const float su = clip01(strength);
-        push_hit(s, drawn[k], f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * su) * dim);
+    land_cross(f, gain * dim, s);
+    const int ne = (f.n_events < kMaxEvents) ? f.n_events : kMaxEvents;
+    for (int k = 0; k < ne; ++k) {
+        const Event& e = f.events[k];
+        if (e.ring_s > 0.0f) {
+            const float amount = gain * clip01(e.strength) * dim;
+            if (!top_up(s, e, f.t, amount, gain)) strike(s, e, f.t, amount, tau);
+        } else {
+            strike(s, e, f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * clip01(e.strength)) * dim, tau);
+        }
     }
-    for (int k = 0; k < ne; ++k) push_hit(s, f.echoes[k][0], f.t, gain * f.echoes[k][1]);
+    const int nc = (f.n_echoes < kMaxEvents) ? f.n_echoes : kMaxEvents;
+    for (int k = 0; k < nc; ++k) strike(s, f.echoes[k], f.t, gain * f.echoes[k].strength, tau);
 }
 
-// One pixel of a hit's kernel: level x the Hann-windowed Dirichlet kernel at cos u = c1, N = lo + fr (fr 0: lo's alone).
+// One pixel of a kernel: level x the Hann-windowed Dirichlet kernel at cos u = c1, N = lo + fr (fr 0: lo's alone).
 inline float dir_value(float c1, int lo, float fr, float level) {
     float c_prev = 1.0f, c = c1;
     float sum = 1.0f + 2.0f * c1;  // S_1
@@ -618,143 +470,99 @@ inline float dir_value(float c1, int lo, float fr, float level) {
     return 0.5f * (1.0f + c1) * k * level;
 }
 
-// A Gaussian of `sigma` at `c`, `bright` at its peak, max-combined into out (the rings and the beat spark).
-void max_gauss(float c, float sigma, float bright, const float* x, int n, float* out) {
-    const float inv_sigma = 1.0f / sigma;
-    int lo, hi;
-    hit_span(c, sigma, n, lo, hi);
-    for (int i = lo; i < hi; ++i) {
-        const float d = (x[i] - c) * inv_sigma;
-        if (d * d > 100.0f) continue;  // beyond 10 sigma the Gaussian is < 2e-22
-        const float v = bright * gauss(d * d);
-        out[i] = npmax(out[i], v);
+// One kernel, `level` x dirichlet_kernel(u = pi (x - at) / reach, N = size), max-combined into light (positive lobes) and
+// dark (negative lobes) over the pixels with |x - at| < reach.
+void paint_kernel(const float* x, int n, float at, float reach, float size, float level, float* light, float* dark) {
+    size = pymax(1.0f, size);
+    const float fl = fast_floor(size);
+    int lo = static_cast<int>(fl);
+    float fr = size - fl;
+    if (lo >= kDirTerms) {   // N never passes DIR_N; kept inside the table regardless
+        lo = kDirTerms - 1;
+        fr = 0.0f;
+    }
+    int i0 = 0, i1 = n;
+    if (n > 1) {
+        const float last = static_cast<float>(n - 1);
+        i0 = static_cast<int>(fast_floor(npclip((at - reach) * last, -2.0f, last + 2.0f))) - 1;
+        i1 = -static_cast<int>(fast_floor(-npclip((at + reach) * last, -2.0f, last + 2.0f))) + 2;
+        if (i0 < 0) i0 = 0;
+        if (i1 > n) i1 = n;
+    }
+    while (i0 < i1 && !(std::fabs(x[i0] - at) < reach)) ++i0;
+    while (i1 > i0 && !(std::fabs(x[i1 - 1] - at) < reach)) --i1;
+    if (i0 >= i1) return;
+    int ic = (n > 1) ? static_cast<int>(fast_floor(at * static_cast<float>(n - 1) + 0.5f)) : 0;
+    ic = (ic < i0) ? i0 : ((ic > i1 - 1) ? i1 - 1 : ic);
+    const float uc = (kPi / reach) * (x[ic] - at);
+    const float c0 = std::cos(uc), s0 = std::sin(uc);
+    float rc = 1.0f, rs = 0.0f;   // the rotation by one pixel step
+    if (n > 1) {
+        const double step = 3.14159265358979323846 / (static_cast<double>(n - 1) * static_cast<double>(reach));
+        rc = static_cast<float>(std::cos(step));
+        rs = static_cast<float>(std::sin(step));
+    }
+    float c = c0, sn = s0;
+    for (int i = ic; i < i1; ++i) {   // outward toward the treble end
+        const float v = dir_value(c, lo, fr, level);
+        light[i] = pymax(light[i], pymax(v, 0.0f));
+        dark[i] = pymin(dark[i], pymin(v, 0.0f));
+        const float cn = c * rc - sn * rs;
+        sn = sn * rc + c * rs;
+        c = cn;
+    }
+    c = c0;
+    sn = s0;
+    for (int i = ic - 1; i >= i0; --i) {   // and toward the bass end
+        const float cn = c * rc + sn * rs;
+        sn = sn * rc - c * rs;
+        c = cn;
+        const float v = dir_value(c, lo, fr, level);
+        light[i] = pymax(light[i], pymax(v, 0.0f));
+        dark[i] = pymin(dark[i], pymin(v, 0.0f));
     }
 }
 
-// wled_effects.dir_kernels and beat_sparks: light (>= 0) and dark (<= 0) per pixel at show time f.t, the live hits'
-// kernels (each its envelope x the kernel at its age's N; the positive lobes' brightest, the negative lobes' deepest), and
-// apart from them the beat spark in `spark` (the kernels' light is tinted DIR_HIT_SAT, the spark's HIT_SAT). Returns
-// whether any pixel is dark.
-bool dir_light(const Features& f, int n, EffectState& s, float* light, float* dark, float* spark) {
+// wled_effects.dir_kernels + clock_kernels: light (>= 0) and dark (<= 0) per pixel at show time f.t. The live hits' kernels
+// (each its envelope x the kernel at its age's N, the age from the strike's peak `key`: N 1 -> n_end over collapse_s, the
+// reach grown by DIR_REACH_GROW_S of itself per second of age), and the clock's, stateless per draw: while the shadows ride
+// the beat the beat spark (reach DIR_W, N 1 -> DIR_N as it lands) onto the bass end, the cross layer's onto cross_place, and
+// the beat ring at `ring` bright (reach RING_REACH, N RING_N) where the Analyzer's decaying beat has got to, 1 - beat. The
+// positive lobes' brightest and the negative lobes' deepest. Returns whether any pixel is dark.
+bool dir_light(const Features& f, int n, EffectState& s, float ring, float* light, float* dark) {
     const float* x = s.x;
-    for (int i = 0; i < n; ++i) light[i] = dark[i] = spark[i] = 0.0f;
-    bool any_dark = false;
-    if (s.dir_count > 0 && n > 1 && s.dir_rot_n != n) {   // the rotation by one pixel step
-        const double step = 3.14159265358979323846 / (static_cast<double>(n - 1) * static_cast<double>(W::DIR_W));
-        s.dir_rot_c = static_cast<float>(std::cos(step));
-        s.dir_rot_s = static_cast<float>(std::sin(step));
-        s.dir_rot_n = n;
-    }
+    for (int i = 0; i < n; ++i) light[i] = dark[i] = 0.0f;
     for (int k = 0; k < s.dir_count; ++k) {
         const DirHit& h = dir_hit(s, k);
-        const float age = f.t - h.born;
         if (h.level != 0.0f && std::isfinite(h.at)) {   // level 0 (born this frame): the kernel adds nothing
-            const float a = npclip(age * kInvCollapse, 0.0f, 1.0f);
-            const float size = pymax(1.0f, 1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * a * a * (3.0f - 2.0f * a));
-            const float fl = fast_floor(size);
-            int lo = static_cast<int>(fl);
-            float fr = size - fl;
-            if (lo >= kDirTerms) {   // N never passes DIR_N; kept inside the table regardless
-                lo = kDirTerms - 1;
-                fr = 0.0f;
-            }
-            // the pixels with |x - at| < DIR_W (|u| < pi): a fifth of the strip
-            int i0 = 0, i1 = n;
-            if (n > 1) {
-                const float last = static_cast<float>(n - 1);
-                i0 = static_cast<int>(fast_floor(npclip((h.at - W::DIR_W) * last, -2.0f, last + 2.0f))) - 1;
-                i1 = -static_cast<int>(fast_floor(-npclip((h.at + W::DIR_W) * last, -2.0f, last + 2.0f))) + 2;
-                if (i0 < 0) i0 = 0;
-                if (i1 > n) i1 = n;
-            }
-            while (i0 < i1 && !(std::fabs(x[i0] - h.at) < W::DIR_W)) ++i0;
-            while (i1 > i0 && !(std::fabs(x[i1 - 1] - h.at) < W::DIR_W)) --i1;
-            if (i0 < i1) {
-                int ic = (n > 1) ? static_cast<int>(fast_floor(h.at * static_cast<float>(n - 1) + 0.5f)) : 0;
-                ic = (ic < i0) ? i0 : ((ic > i1 - 1) ? i1 - 1 : ic);
-                const float uc = kPiOverDirW * (x[ic] - h.at);
-                const float c0 = std::cos(uc), s0 = std::sin(uc);
-                const float rc = s.dir_rot_c, rs = s.dir_rot_s;
-                float c = c0, sn = s0;
-                for (int i = ic; i < i1; ++i) {   // outward toward the treble end
-                    const float v = dir_value(c, lo, fr, h.level);
-                    light[i] = pymax(light[i], pymax(v, 0.0f));
-                    dark[i] = pymin(dark[i], pymin(v, 0.0f));
-                    const float cn = c * rc - sn * rs;
-                    sn = sn * rc + c * rs;
-                    c = cn;
-                }
-                c = c0;
-                sn = s0;
-                for (int i = ic - 1; i >= i0; --i) {   // and toward the bass end
-                    const float cn = c * rc + sn * rs;
-                    sn = sn * rc - c * rs;
-                    c = cn;
-                    const float v = dir_value(c, lo, fr, h.level);
-                    light[i] = pymax(light[i], pymax(v, 0.0f));
-                    dark[i] = pymin(dark[i], pymin(v, 0.0f));
-                }
-            }
+            const float age = f.t - h.key;
+            const float a = npclip(age / h.collapse_s, 0.0f, 1.0f);
+            const float size = 1.0f + (h.n_end - 1.0f) * a * a * (3.0f - 2.0f * a);
+            const float reach = h.reach * (1.0f + W::DIR_REACH_GROW_S * npmax(age, 0.0f));
+            paint_kernel(x, n, h.at, reach, size, h.level, light, dark);
         }
     }
-    for (int i = 0; i < n; ++i) any_dark = any_dark || (dark[i] != 0.0f);
-    if (f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN) {   // the shadows ride the beat: its spark comes in
+    if (shadows_ride_beat(f)) {   // the shadows ride the beat: its spark comes in
         const float lead = (clip01(f.phase) - (1.0f - W::BEAT_LEAD)) * kInvBeatLead;
         const float bright = W::BEAT_LEVEL * lead * clip01(f.phase_sure);
-        if (lead > 0.0f && bright > 0.0f) max_gauss(W::BEAT_FROM * (1.0f - lead), 2.0f * W::TICK_SIGMA, bright, x, n, spark);
-    }
-    return any_dark;
-}
-
-// The afterglow for this frame (s.hit_tau): DENSE_TAU_SHARE of the eased gap between frames carrying a hit (a tick, an
-// echo, a wide hit), DENSE_TAU_MIN..TICK_TAU_S. A pause counts as a long gap at once.
-void update_hit_tau(const Features& f, EffectState& s) {
-    if (f.n_ticks > 0 || f.n_echoes > 0 || f.wide > 0.0f) {
-        if (s.have_hit_last && f.t > s.hit_last_t) s.hit_gap += (f.t - s.hit_last_t - s.hit_gap) * W::DENSE_GAP_EASE;
-        s.hit_last_t = f.t;
-        s.have_hit_last = true;
-    }
-    const float gap = s.have_hit_last ? pymax(s.hit_gap, f.t - s.hit_last_t) : s.hit_gap;
-    s.hit_tau = pymin(W::TICK_TAU_S, pymax(W::DENSE_TAU_MIN, W::DENSE_TAU_SHARE * gap));
-}
-
-// Per pixel 0..1: each wide hit's spark is an impulse into the rise buffer (tick_in), which drains into the glow over
-// TICK_RISE_S while the glow fades over the frame's afterglow (hit_tau, which apply_ticks sets first), so a hit grows to its
-// height ~24 ms on (TICK_RISE_GAIN) rather than popping on. A glint is drawn for this frame only and never stored. The
-// state is never clipped; the copy drawn is. Returns the glow as drawn. The ticks and echoes are not drawn here (the show
-// hands the Python's tick_glow none since 2026-11-03): they are Dirichlet hits (step_dir_hits, dir_light).
-const float* tick_glow(const Features& f, int n, float m, float dt, EffectState& s) {
-    float* glow = s.tick_glow;
-    const float* x = s.x;
-    if (s.tick_n != n) {
-        for (int i = 0; i < kMaxPixels; ++i) glow[i] = s.tick_in[i] = 0.0f;
-        s.tick_n = n;
-    }
-    const inertia::RiseDecay rd = inertia::rise_decay_coeffs(dt, W::TICK_RISE_S, s.hit_tau);
-    const float gain = rise_gain(s.hit_tau);   // every hit peaks as high at any tau
-    float* inflow = s.tick_in;
-    for (int i = 0; i < n; ++i) {
-        inertia::rise_decay(inflow[i], glow[i], rd);
-        if (glow[i] < kGlowFlush) glow[i] = 0.0f;
-        if (inflow[i] < kGlowFlush) inflow[i] = 0.0f;
-    }
-    float* out = s.glow_out;
-    for (int i = 0; i < n; ++i) out[i] = glow[i];
-    if (f.wide > 0.0f || s.pending_n > 0) {  // nothing below runs without a wide hit
-        schedule_wide(f, s);
-        Spark due[kQueueMax];
-        const int nd = take_due(s, dbl(f.t), due);
-        if (nd > 0) {
-            float lit[kMaxPixels] = {};
-            spark_light(due, nd, x, n, m, 0, lit);
-            for (int i = 0; i < n; ++i) put_hit(inflow[i], gain * lit[i], glow, i, gain);
-            for (int i = 0; i < n; ++i) lit[i] = 0.0f;
-            spark_light(due, nd, x, n, m, 1, lit);
-            for (int i = 0; i < n; ++i) out[i] = (lit[i] > glow[i]) ? lit[i] : glow[i];
+        if (lead > 0.0f && bright > 0.0f)
+            paint_kernel(x, n, W::BEAT_FROM * (1.0f - lead), W::DIR_W,
+                         1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * smoothstep(lead), bright, light, dark);
+        if (f.cross_bpm > 0.0f) {   // the cross layer's dimmer spark, onto its place
+            const float clead = (clip01(f.cross_phase) - (1.0f - W::CROSS_LEAD)) * kInvCrossLead;
+            const float cbright = W::CROSS_LEVEL * clead * clip01(f.cross_sure);
+            if (clead > 0.0f && cbright > 0.0f) {
+                const float place = cross_place(f);
+                paint_kernel(x, n, place + ((place < 0.5f) ? W::CROSS_FROM : -W::CROSS_FROM) * (1.0f - clead), W::DIR_W,
+                             1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * smoothstep(clead), cbright, light, dark);
+            }
         }
     }
-    for (int i = 0; i < n; ++i) out[i] = npmin(out[i], 1.0f);
-    return out;
+    if (ring > 0.0f)
+        paint_kernel(x, n, 1.0f - clip01(f.beat), W::RING_REACH, static_cast<float>(W::RING_N), ring, light, dark);
+    bool any_dark = false;
+    for (int i = 0; i < n; ++i) any_dark = any_dark || (dark[i] != 0.0f);
+    return any_dark;
 }
 
 void make_kernel(float sigma_px, int& radius, float* kernel) {
@@ -815,67 +623,26 @@ void take_back(float* rgb, const float* glow, int n, float added, const float* s
 // The blur kernels' pixel step (x is i / (n - 1)): max(|x[1] - x[0]|, 1e-9), 1 for one pixel.
 inline float pixel_step(const float* x, int n) { return pymax((n > 1) ? std::fabs(x[1] - x[0]) : 1.0f, 1e-9f); }
 
-// Draw the hits: a ringing crash cymbal flashes the treble end; the wide hits' sparks and glints take their light back from
-// the picture in a soft ring around them; the ticks' and echoes' Dirichlet kernels darken it under their negative lobes; then
-// the brightest of the sparks, the kernels' positive lobes and the beat spark is added. Every flash
-// is in the picture's colour where it lands (hit_tint). The frame's afterglow (update_hit_tau) is set first, from every hit
-// this frame carries. dir_light runs after take_back (the Python's runs before it: it reads only the hits, which take_back
-// does not touch), so its light, dark and beat spark can use take_back's scratch, blur_a, blur_b and ring.
-void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s) {
-    const float* x = s.x;
+// Draw the flashes, every one a Dirichlet kernel: the heard events and their echoes (step_dir_hits) and the clock's (beat
+// spark, cross spark, and the beat ring at `ring`; dir_light). Their negative lobes darken the picture (the deepest at each
+// pixel), then the brightest of their positive lobes is added, in the picture's colour where it lands (hit_tint, HIT_SAT).
+// The frame's afterglow (update_hit_tau) is set first, from every strike this frame carries.
+void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s, float ring) {
     update_hit_tau(f, s);
-    // the crash springs toward its level: it swells in and rings out
-    const float c = clip01(s.springs.crash.follow((f.crash > 0.0f) ? clip01(f.crash) : 0.0f, dt));
-    float tint[3];
-    if (c > 0.0f) {
-        for (int i = 0; i < n; ++i) {
-            float reach = npclip((x[i] - W::CRASH_FROM) * kInvCrashSpan, 0.0f, 1.0f);
-            reach = reach * reach * (3.0f - 2.0f * reach);
-            hit_tint(s, i, tint);
-            for (int ch = 0; ch < 3; ++ch) {
-                rgb[3 * i + ch] = rgb[3 * i + ch] + W::CRASH_GAIN * c * reach * tint[ch];
-            }
-        }
-    }
-    // the wide hits' sparks and glints, with the ring that takes their light back; the ticks and echoes are Dirichlet hits
-    const float* glow = tick_glow(f, n, m, dt, s);
     step_dir_hits(f, m, dt, s);
-    bool any = false;
-    for (int i = 0; i < n; ++i) any = any || (glow[i] != 0.0f);
-    if (any) {
-        if (s.kernel_n != n) {  // the kernels depend on the pixel step, that is on n alone, so they are cached on it
-            const float denom = pixel_step(x, n);
-            make_kernel(W::TICK_SURROUND_SIGMA / denom, s.kernel_r[0], s.kernel[0]);
-            make_kernel(W::TICK_CORE_SIGMA / denom, s.kernel_r[1], s.kernel[1]);
-            s.kernel_n = n;
-        }
-        float added = 0.0f;
-        for (int i = 0; i < n; ++i) {
-            hit_tint(s, i, tint);
-            const float g = W::CLEAR_TICK_GAIN * glow[i];
-            added += ((g * tint[0]) + (g * tint[1]) + (g * tint[2])) * kThird;
-        }
-        take_back(rgb, glow, n, added, s.kernel[0], s.kernel_r[0], s.kernel[1], s.kernel_r[1], s);
-    }
-    float* light = s.blur_a;   // take_back is done with its scratch
+    float* light = s.blur_a;   // take_back's scratch, free here
     float* dark = s.blur_b;
-    float* spark = s.ring;
-    if (dir_light(f, n, s, light, dark, spark)) {   // the negative lobes take light from the picture
+    if (dir_light(f, n, s, ring, light, dark)) {   // the negative lobes take light from the picture
         for (int i = 0; i < n; ++i) {
             const float keep = npclip(1.0f + W::DIR_DARK * dark[i], 0.0f, 1.0f);
             for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] * keep;
         }
     }
-    constexpr float kDirSat = W::DIR_HIT_SAT / W::HIT_SAT;
     for (int i = 0; i < n; ++i) {
-        const float kernel = npmin(light[i], 1.0f);
-        const float lit = npmax(glow[i], npmin(npmax(light[i], spark[i]), 1.0f));   // the brighter, never the sum
-        if (lit == 0.0f) continue;   // adds nothing (the Python adds 0 x tint, or nothing when no pixel is lit)
+        const float lit = npmin(light[i], 1.0f);   // the brighter, never the sum
+        if (lit == 0.0f) continue;                  // adds nothing
+        float tint[3];
         hit_tint(s, i, tint);
-        if (kernel > 0.0f) {   // the kernels' share of the light in DIR_HIT_SAT: hsv(h, s, 1) is 1 - s g(h) (dir_tint)
-            const float share = kernel / lit;
-            for (int ch = 0; ch < 3; ++ch) tint[ch] = tint[ch] + share * ((1.0f - kDirSat * (1.0f - tint[ch])) - tint[ch]);
-        }
         const float g = W::CLEAR_TICK_GAIN * lit;
         for (int ch = 0; ch < 3; ++ch) rgb[3 * i + ch] = rgb[3 * i + ch] + g * tint[ch];
     }
@@ -995,8 +762,8 @@ inline const float* glow_tint(const EffectState& s, int i) {
 }
 
 // Add the melody glow: painted along the path it took since last frame, so a fast slide is a smear, kept at the
-// brightest of that and its fading trail, and its light taken back from beside it (the ticks' ring, widened by
-// MELODY_GLOW_SIGMA / TICK_SIGMA, under the whole trail); exactly the picture as it was while no lead has lit it. It is
+// brightest of that and its fading trail, and its light taken back from beside it (its ring, TICK_SURROUND_SIGMA and
+// TICK_CORE_SIGMA widened by MELODY_GLOW_SIGMA / TICK_SIGMA, under the whole trail); exactly the picture as it was while no lead has lit it. It is
 // the picture's own hue (warm white with PRPH_GLOW_COLOUR 0), leaning with the bend, brighter as the pitch moves.
 void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectState& s) {
     float* glow = s.melody_glow;
@@ -1176,10 +943,8 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     // every flash takes the chase's own hue where it lands (hit_tint)
     s.hit_turn = turn;
     s.hit_span = span;
-    const float beat = clip01(f.beat);
-    const float front = 1.0f - beat;
-    const float amp = clip01(pinch_beat);  // the ring's sprung strength, drawn where the beat itself has got to
-    const float ring_gain = amp * (W::RING_BASE + W::RING_MOOD * m);
+    const float amp = clip01(pinch_beat);  // the ring's sprung strength, drawn (a kernel) where the beat itself has got to
+    const float ring = (amp > 0.0f) ? amp * (W::RING_BASE + W::RING_MOOD * m) : 0.0f;
     constexpr float kCalmDepth = W::SHADOW_CALM_DEPTH, kDepthSpan = 1.0f - W::SHADOW_CALM_DEPTH;
 
     for (int i = 0; i < n; ++i) {
@@ -1192,16 +957,6 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
         const float chase = shadows(xi, ctx, gaps, shade_depth);
         float r, g, b;
         hsv_to_rgb(turn + span * xi, W::CHASE_SAT, level * chase, r, g, b);
-        // The beat ring, in the chase's colour where it lands, travelling from the bass end as it decays
-        if (amp > 0.0f) {
-            const float q = (xi - front) * kInvRingWidth;
-            const float flash = ring_gain * gauss(2.0f * (q * q));  // exp(-q^2)
-            float tint[3];
-            hit_tint(s, i, tint);
-            r += flash * tint[0];
-            g += flash * tint[1];
-            b += flash * tint[2];
-        }
         // the energy's saturation scale (calm = washed toward white) and brightness ceiling
         const float grey = pymax(pymax(r, g), b);
         const float sk = (W::SAT_CALM + (W::SAT_WILD - W::SAT_CALM) * energy) / W::CHASE_SAT;
@@ -1211,11 +966,11 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
         rgb[3 * i + 2] = (grey + (b - grey) * sk) * top;
     }
 
-    // The melody glow and its ring first, then the hits over it: every hit in any band glows
-    // briefly at its pitch, most when the music is calm. The glow's ring never eats a spark, and the ticks' ring carves the
-    // glow round each spark.
+    // The melody glow and its ring first, then the flashes over it, every one a Dirichlet kernel (the heard events most when
+    // the music is calm, the beat ring among them): the glow's ring never eats a flash, and the flashes' dark lobes carve the
+    // glow round each one.
     apply_melody_glow(rgb, f, n, dt, s);
-    apply_ticks(rgb, f, n, m, dt, s);
+    apply_ticks(rgb, f, n, m, dt, s, ring);
 
     // drop_accent: any drop (an entrance, or a sudden loud hit) swells the whole strip, at any mood; it springs toward its
     // envelope, so the drop swells in rather than jumping
@@ -1237,8 +992,11 @@ void rebase(EffectState& s, float shift) {
     s.last_t -= shift;
     s.hit_last_t -= shift;
     s.freeze_from -= shift;
-    for (int i = 0; i < s.pending_n; ++i) s.pending[i].t_due -= static_cast<double>(shift);
-    for (int k = 0; k < s.dir_count; ++k) dir_hit(s, k).born -= shift;
+    for (int k = 0; k < s.dir_count; ++k) {
+        DirHit& h = dir_hit(s, k);
+        h.born -= shift;
+        h.key -= shift;
+    }
 }
 
 void upsample(const float* rgb, int n_virtual, int n_leds, float* out) {
