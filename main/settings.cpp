@@ -42,7 +42,7 @@ Settings make_defaults() {
     s.mic_right_slot = false;
     s.idle_show = false;  // never on without a press
     s.draw_fps = 100;
-    s.brightness = 0.35f;  // the PC's live look ([wled] brightness = 0.35)
+    s.brightness = 0.48f;  // the PC's live look ([wled] brightness = 0.48: 0.35 lifted to carry the bar swell, 2026-11-05)
     s.silence_gate = true;
     return s;
 }
