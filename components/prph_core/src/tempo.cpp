@@ -162,6 +162,18 @@ void TempoTracker::step(float onset_strength, float now, bool has_onset_time, fl
     }
 }
 
+void TempoTracker::bar_step(const Events& ev, float now, float dt) {
+    float age[kMaxEvents], strength[kMaxEvents];
+    int n = 0;
+    for (int i = 0; i < ev.n_events(); ++i) {
+        const Event& e = ev.event(i);
+        if (e.ring_s != 0.0f) continue;   // strikes only
+        age[n] = e.age_s;
+        strength[n++] = e.strength;
+    }
+    if (clock_ != nullptr) clock_->bar_step(age, strength, n, s_.bpm, now, dt, s_.recomputed);
+}
+
 void TempoTracker::forget_if_unsure() {
     TempoState& s = s_;
     if (s.confidence >= TEMPO_CONF_MIN || s.bpm <= 0.0f) {

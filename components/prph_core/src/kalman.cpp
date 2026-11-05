@@ -50,6 +50,13 @@ inline int pymod_int(int x, int m) {
     return r < 0 ? r + m : r;
 }
 
+// (x - base) mod k, the bar meter's frame (docs/BAR_ACCENT_PLAN.md 1.6), for the groove and the meter: x's place in the
+// bar less base's. base is a whole number of beats, so base mod k is exact and so is x mod k; only the difference rounds,
+// once, to a value under k (where x - base itself would round at the size of base). At k = 2 and 4 base mod k is 0
+// (base moves by multiples of 8 and of kBarBaseWrap), so the result is pymod(x, k) bit for bit: the groove on four is
+// unchanged by the frame.
+inline float bar_frame(float x, float base, float k) { return pymod(pymod(x, k) - pymod(base, k), k); }
+
 // _wrap: -0.5 .. 0.5
 inline float wrap(float x) { return x - std::floor(x + kHalf); }
 
@@ -116,7 +123,10 @@ void KalmanClock::init() {
     s_.sigma = CLOCK_SIGMA_UNKNOWN;
     s_.p00 = KF_P0;
     s_.p11 = kP11Start;
-    for (int i = 0; i < kGrooveN; ++i) s_.ghit[i] = kNegInf;
+    for (int i = 0; i < kGrooveNMax; ++i) s_.ghit[i] = kNegInf;
+    s_.bar.k = BAR_K_DEFAULT;
+    s_.bar.target_k = BAR_K_DEFAULT;
+    s_.g_k = BAR_K_DEFAULT;
 }
 
 void KalmanClock::step(const TempoClockIn& in, TempoClockOut& out) {
@@ -373,8 +383,13 @@ void KalmanClock::rebase() {
     const float k = kKalmanRebase * std::floor(s.theta / kKalmanRebase);
     s.theta -= k;
     s.shown -= k;
+    if (s.has_onset_at) s.onset_at -= k;   // this frame's onset, which the groove places after this step (exact, as theta)
     s.win_n -= static_cast<int>(k);   // the window's beat and its candidates are on the same grid
     for (int i = 0; i < s.n_cands; ++i) s.cand_at[i] -= k;
+    // BarMeter.rebase: the fold's frame moves with theta (the origin and the target are relative to it); exact, whole beats.
+    // Kept within one kBarBaseWrap of 0 by whole bars of every k (BarState): nothing read out changes.
+    s.bar.base -= k;
+    if (s.bar.base <= -kBarBaseWrap) s.bar.base += kBarBaseWrap;
 }
 
 void KalmanClock::clock_step(const TempoClockIn& in) {
@@ -387,7 +402,7 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
     if (in.bpm <= 0.0f) {
         s.running = false;
         s.phase = s.lock = s.phase_sure = s.nudge = s.trim = 0.0f;
-        s.bpm = 0.0f;
+        s.bpm = s.rate = 0.0f;
         return;
     }
     const float bpm = in.bpm;
@@ -410,6 +425,7 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
     }
     s.bpm = bpm;
     const float rate = centre + s.r;
+    s.rate = rate;
     advance(dt);
     s.theta += rate * dt;
     s.shown += rate * dt;
@@ -460,26 +476,28 @@ void KalmanClock::clock_step(const TempoClockIn& in) {
 
 void KalmanClock::groove_places(float bar_s, float now) {
     KalmanState& s = s_;
+    const int k = s.g_k;                   // GrooveMeter.k: the bar
+    const int n = k * GROOVE_BINS;         // ... and its places
     float* h = s.g_read;
     float sum = 0.0f;
-    for (int i = 0; i < kGrooveN; ++i) {   // h * exp(min(now - hit, bar_s) / GROOVE_TAU_S): a place as it stood when last hit
+    for (int i = 0; i < n; ++i) {   // h * exp(min(now - hit, bar_s) / GROOVE_TAU_S): a place as it stood when last hit
         h[i] = s.gh[i] == 0.0f ? 0.0f : s.gh[i] * std::exp(std::fmin(now - s.ghit[i], bar_s) / GROOVE_TAU_S);
         sum += h[i];
     }
     const float e = std::fmin(1.0f, sum / GROOVE_EVIDENCE);
     s.n_places = 0;
     if (e < 1.0f) {
-        for (int b = 0; b < GROOVE_BEATS; ++b) {
+        for (int b = 0; b < k; ++b) {
             s.place_at[s.n_places] = static_cast<float>(b);
             s.place_w[s.n_places++] = 1.0f - e;
         }
     }
     if (e <= 0.0f) return;
-    auto left = [h](int i) { return h[i == 0 ? kGrooveN - 1 : i - 1]; };    // np.roll(h, 1)
-    auto right = [h](int i) { return h[i == kGrooveN - 1 ? 0 : i + 1]; };   // np.roll(h, -1)
+    auto left = [h, n](int i) { return h[i == 0 ? n - 1 : i - 1]; };    // np.roll(h, 1)
+    auto right = [h, n](int i) { return h[i == n - 1 ? 0 : i + 1]; };   // np.roll(h, -1)
     int np_ = 0;
     float top = 0.0f;
-    for (int i = 0; i < kGrooveN; ++i) {
+    for (int i = 0; i < n; ++i) {
         if (h[i] >= left(i) && h[i] > right(i)) {
             const float m = h[i] + left(i) + right(i);   // a hit split between two places keeps its strength
             s.g_peaks[np_] = i;
@@ -489,7 +507,7 @@ void KalmanClock::groove_places(float bar_s, float now) {
     }
     if (np_ == 0) {   // evenly spread: the plain beats, at full weight (replacing any above)
         s.n_places = 0;
-        for (int b = 0; b < GROOVE_BEATS; ++b) {
+        for (int b = 0; b < k; ++b) {
             s.place_at[s.n_places] = static_cast<float>(b);
             s.place_w[s.n_places++] = 1.0f;
         }
@@ -521,8 +539,8 @@ void KalmanClock::groove_places(float bar_s, float now) {
         const float curve = l - 2.0f * h[p] + r;
         const float shift = curve < 0.0f ? kHalf * (l - r) / curve : 0.0f;
         s.place_at[s.n_places] = pymod((static_cast<float>(p) + shift) / static_cast<float>(GROOVE_BINS),
-                                       static_cast<float>(GROOVE_BEATS));
-        s.place_w[s.n_places++] = s.g_mass[a] / total * static_cast<float>(GROOVE_BEATS) * e;
+                                       static_cast<float>(k));
+        s.place_w[s.n_places++] = s.g_mass[a] / total * static_cast<float>(k) * e;
     }
 }
 
@@ -537,6 +555,18 @@ void KalmanClock::groove_step(const TempoClockIn& in) {
         return;
     }
     s.g_catch = s.g_catch < kCatchOff ? 0.0f : s.g_catch * std::exp(-dt / CLOCK_SLEW_S);
+    // GrooveMeter.step(..., beats = the bar meter's k, decided last frame): a new period is a new grid
+    const int bar_k = s.bar.k;
+    if (bar_k != s.g_k) {
+        for (int i = 0; i < kGrooveNMax; ++i) {
+            s.gh[i] = 0.0f;
+            s.ghit[i] = kNegInf;
+        }
+        s.g_catch = 1.0f;
+        s.g_k = bar_k;
+    }
+    const int gk = s.g_k;
+    const int n = gk * GROOVE_BINS;   // places in the bar
     bool slip = false;
     for (int k = 0; k < s.n_events; ++k) {
         const ClockEvent ev = s.events[k];
@@ -544,20 +574,21 @@ void KalmanClock::groove_step(const TempoClockIn& in) {
             slip = true;
             continue;
         }
-        for (int i = 0; i < kGrooveN; ++i) {   // a new grid: what was learned does not line up with it
+        for (int i = 0; i < kGrooveNMax; ++i) {   // a new grid: what was learned does not line up with it
             s.gh[i] = 0.0f;
             s.ghit[i] = kNegInf;
         }
         s.g_catch = ev != ClockEvent::kStart ? 1.0f : 0.0f;
     }
     const float k = std::exp(-dt / GROOVE_TAU_S);
-    for (int i = 0; i < kGrooveN; ++i) s.gh[i] *= k;
+    for (int i = 0; i < n; ++i) s.gh[i] *= k;
     if (in.onset_strength > 0.0f && s.has_onset_at) {   // _add: split between the two nearest places
-        const float x = pymod(s.onset_at, static_cast<float>(GROOVE_BEATS)) * static_cast<float>(GROOVE_BINS);
+        // (at - base) % k: places on a bar the theta rebase (8 beats) is not a whole number of (1.6)
+        const float x = bar_frame(s.onset_at, s.bar.base, static_cast<float>(gk)) * static_cast<float>(GROOVE_BINS);
         const float fi = std::floor(x);
         const int i = static_cast<int>(fi);
         const float f = x - fi;
-        const int j0 = pymod_int(i, kGrooveN), j1 = pymod_int(i + 1, kGrooveN);
+        const int j0 = pymod_int(i, n), j1 = pymod_int(i + 1, n);
         const float p0 = 1.0f - f;
         if (p0 > 0.0f) {
             s.gh[j0] += in.onset_strength * p0;
@@ -570,26 +601,384 @@ void KalmanClock::groove_step(const TempoClockIn& in) {
     }
     if (slip) {   // the onset was placed on the grid before it moved half a beat: np.roll(.., GROOVE_BINS // 2)
         constexpr int kShift = GROOVE_BINS / 2;
-        std::rotate(s.gh, s.gh + kGrooveN - kShift, s.gh + kGrooveN);
-        std::rotate(s.ghit, s.ghit + kGrooveN - kShift, s.ghit + kGrooveN);
+        std::rotate(s.gh, s.gh + n - kShift, s.gh + n);
+        std::rotate(s.ghit, s.ghit + n - kShift, s.ghit + n);
         s.g_catch = 1.0f;
     }
-    groove_places(static_cast<float>(GROOVE_BEATS) * kSecondsPerMinute / in.bpm, in.now);
+    groove_places(static_cast<float>(gk) * kSecondsPerMinute / in.bpm, in.now);
     const float u = s.shown + s.g_catch * (s.theta - s.shown);
     s.n_groove = 0;
     for (int a = 0; a < s.n_places; ++a) {
         if (!(s.place_w[a] > 0.0f)) continue;
         float* g = s.groove[s.n_groove++];
         g[0] = in.bpm;
-        g[1] = pymod(u - s.place_at[a], static_cast<float>(GROOVE_BEATS));
+        g[1] = pymod(bar_frame(u, s.bar.base, static_cast<float>(gk)) - s.place_at[a], static_cast<float>(gk));
         g[2] = s.place_w[a];
     }
+}
+
+// -- BarMeter (tempo.BarMeter, docs/BAR_ACCENT_PLAN.md 1.3, 2 and the section 10 ledger)
+
+namespace {
+
+// BarMeter's class-level values (not module constants, so not in prph_constants.h), computed as the Python computes them:
+//   OFF[j]   = sum(BAR_KS[:j]) * BAR_BINS                              where k's fold starts in h
+//   CHANCE[j] = sqrt((k - 1) / BAR_BINS * log(k * BAR_BINS))           in double, rounded once (the Python's float64)
+//   SUB[j]   = sorted {m * d : 2 <= d < k, k % d == 0, 1 <= m < k / d}  beats a shorter bar of k's repeats at
+struct BarTables {
+    int off[kBarKs];
+    float chance[kBarKs];
+    int n_sub[kBarKs];
+    int sub[kBarKs][tempo::BAR_K_MAX];
+    BarTables() {
+        int o = 0;
+        for (int j = 0; j < kBarKs; ++j) {
+            const int k = tempo::BAR_KS[j];
+            off[j] = o;
+            o += k * tempo::BAR_BINS;
+            chance[j] = static_cast<float>(std::sqrt(static_cast<double>(k - 1) / static_cast<double>(tempo::BAR_BINS)
+                                                     * std::log(static_cast<double>(k * tempo::BAR_BINS))));
+            bool in[tempo::BAR_K_MAX + 1] = {};
+            for (int d = 2; d < k; ++d) {
+                if (k % d != 0) continue;
+                for (int m = 1; m < k / d; ++m) in[m * d] = true;
+            }
+            n_sub[j] = 0;
+            for (int v = 1; v <= tempo::BAR_K_MAX; ++v) {
+                if (in[v]) sub[j][n_sub[j]++] = v;
+            }
+        }
+    }
+};
+const BarTables kBarT;
+
+constexpr int bar_index(int k) {   // BAR_KS.index(k)
+    int j = 0;
+    while (j < kBarKs && tempo::BAR_KS[j] != k) ++j;
+    return j;
+}
+
+constexpr bool divides_all(float m) {
+    for (int j = 0; j < kBarKs; ++j) {
+        const float k = static_cast<float>(tempo::BAR_KS[j]);
+        if (m / k != static_cast<float>(static_cast<int>(m / k))) return false;
+    }
+    return true;
+}
+static_assert(divides_all(kBarBaseWrap), "kBarBaseWrap must be a whole number of bars of every k of BAR_KS");
+static_assert(bar_index(tempo::BAR_K_DEFAULT) < kBarKs, "the default bar is one the meter reads");
+static_assert(kBarBins == [] {
+    int n = 0;
+    for (int j = 0; j < kBarKs; ++j) n += tempo::BAR_KS[j];
+    return n * tempo::BAR_BINS;
+}(), "kBarBins = sum(BAR_KS) * BAR_BINS");
+static_assert(sizeof(tempo::BAR_KS) / sizeof(tempo::BAR_KS[0]) == kBarKs, "kBarKs = len(BAR_KS)");
+
+constexpr int kBarN = tempo::BAR_K_MAX * tempo::BAR_BINS;    // the longest fold (84 bins)
+
+// BarMeter.near: bin i' is within one of bin i, of n (circular): abs((i' - i + n // 2) % n - n // 2) <= 1
+inline bool near_bin(int n, int i, int at) { return std::abs(pymod_int(at - i + n / 2, n) - n / 2) <= 1; }
+
+// BarMeter.excess: k's fold smoothed by the circular 3-tap, less its beat-common profile (the mean over the k beats).
+void bar_excess(const BarState& b, int j, float* e) {
+    const int k = tempo::BAR_KS[j];
+    const int n = k * tempo::BAR_BINS;
+    const float* h = b.h + kBarT.off[j];
+    for (int i = 0; i < n; ++i) {
+        const float l = h[i == 0 ? n - 1 : i - 1], r = h[i == n - 1 ? 0 : i + 1];   // np.roll(h, 1), np.roll(h, -1)
+        e[i] = 0.5f * h[i] + 0.25f * (l + r);
+    }
+    for (int c = 0; c < tempo::BAR_BINS; ++c) {   // sm.reshape(k, BAR_BINS).mean(axis=0): the beats summed in order
+        float sum = 0.0f;
+        for (int beat = 0; beat < k; ++beat) sum += e[beat * tempo::BAR_BINS + c];
+        const float common = sum / static_cast<float>(k);
+        for (int beat = 0; beat < k; ++beat) e[beat * tempo::BAR_BINS + c] -= common;
+    }
+}
+
+// np.argmax (the first of equal maxima; -inf entries are never above a finite one)
+inline int argmax(const float* e, int n) {
+    int i = 0;
+    for (int a = 1; a < n; ++a) {
+        if (e[a] > e[i]) i = a;
+    }
+    return i;
+}
+
+// BarMeter._downbeat: the place of the largest excess in e, beats in [0, k) (sub-bin: the groove's parabolic shift).
+float bar_downbeat(int k, const float* e, int n) {
+    const int i = argmax(e, n);
+    const float left = e[i == 0 ? n - 1 : i - 1], mid = e[i], right = e[i + 1 == n ? 0 : i + 1];
+    const float curve = left - 2.0f * mid + right;
+    const float shift = curve < 0.0f && std::isfinite(curve) ? kHalf * (left - right) / curve : 0.0f;
+    return pymod((static_cast<float>(i) + shift) / static_cast<float>(tempo::BAR_BINS), static_cast<float>(k));
+}
+
+}  // namespace
+
+void KalmanClock::bar_reset(float now) {
+    BarState& b = s_.bar;
+    for (float& x : b.h) x = 0.0f;
+    b.mass = b.q = 0.0f;
+    for (int j = 0; j < kBarKs; ++j) b.r[j] = b.peak[j] = 0.0f;
+    b.confirmed = false;
+    b.target_k = BAR_K_DEFAULT;
+    b.target = 0.0f;
+    b.cand = b.hold = b.release = b.move = 0;
+    b.t0 = now;
+}
+
+// BarMeter.score: (R_k, the peak's own excess), both in k's chance units k / (CHANCE_k * sqrt(q)): R_k is the largest
+// excess less the largest more than a bin from it and from its images a shorter bar of k's away (SUB).
+void KalmanClock::bar_score(int j, const float* e) {
+    BarState& b = s_.bar;
+    if (b.q <= 0.0f) {
+        b.r[j] = b.peak[j] = 0.0f;
+        return;
+    }
+    const int k = BAR_KS[j];
+    const int n = k * BAR_BINS;
+    const float unit = static_cast<float>(k) / (kBarT.chance[j] * std::sqrt(b.q));
+    const int i = argmax(e, n);
+    float runner = kNegInf;
+    for (int a = 0; a < n; ++a) {
+        bool out = near_bin(n, i, a);
+        for (int m = 0; !out && m < kBarT.n_sub[j]; ++m) out = near_bin(n, pymod_int(i + kBarT.sub[j][m] * BAR_BINS, n), a);
+        if (!out && e[a] > runner) runner = e[a];
+    }
+    const float top = e[i];
+    b.r[j] = (top - runner) * unit;
+    b.peak[j] = top * unit;
+}
+
+// BarMeter.concentration / peak_of: the best of k's and of the shorter bars of BAR_KS dividing it.
+float KalmanClock::bar_concentration(int k) const {
+    float best = kNegInf;
+    for (int j = 0; j < kBarKs; ++j) {
+        if (k % BAR_KS[j] == 0 && s_.bar.r[j] > best) best = s_.bar.r[j];
+    }
+    return best;
+}
+
+float KalmanClock::bar_peak_of(int k) const {
+    float best = kNegInf;
+    for (int j = 0; j < kBarKs; ++j) {
+        if (k % BAR_KS[j] == 0 && s_.bar.peak[j] > best) best = s_.bar.peak[j];
+    }
+    return best;
+}
+
+// BarMeter.eligible. The bars heard, (now - t0) * bpm / 60, are taken in double: now - t0 of two float times is then
+// exact, as in the Python's float64, and BAR_BARS_EDGE is the only margin left at a round tempo (the edge is the dump's
+// `bars` margin).
+bool KalmanClock::bar_eligible(int k, float now, float bpm) const {
+    const BarState& b = s_.bar;
+    const double bars = (static_cast<double>(now) - static_cast<double>(b.t0)) * static_cast<double>(bpm) / 60.0;
+    return b.mass >= BAR_EVIDENCE
+           && bars > static_cast<double>(BAR_MIN_BARS * k) + static_cast<double>(BAR_BARS_EDGE);
+}
+
+// BarMeter.choice: of the eligible k within BAR_TIE of the best R, the first in BAR_PREFER (0: none eligible).
+int KalmanClock::bar_choice(float now, float bpm) const {
+    bool ok[BAR_K_MAX + 1] = {};
+    bool any = false;
+    float best = kNegInf;
+    for (int j = 0; j < kBarKs; ++j) {
+        const int k = BAR_KS[j];
+        ok[k] = bar_eligible(k, now, bpm);
+        if (!ok[k]) continue;
+        any = true;
+        const float c = bar_concentration(k);
+        if (c > best) best = c;
+    }
+    if (!any) return 0;
+    const float tie = BAR_TIE * best;
+    for (int j = 0; j < kBarKs; ++j) {
+        const int k = BAR_PREFER[j];
+        if (ok[k] && bar_concentration(k) >= tie) return k;
+    }
+    return 0;   // unreachable: the best itself is >= BAR_TIE * best (R >= 0 ... or the Python's next() would raise)
+}
+
+void KalmanClock::bar_event(BarEvent e) {
+    BarState& b = s_.bar;
+    if (b.n_events < kMaxBarEvents) b.events[b.n_events++] = e;
+}
+
+// BarMeter._decide: the tick.
+void KalmanClock::bar_decide(float now, float bpm) {
+    BarState& b = s_.bar;
+    float e[kBarN];
+    for (int j = 0; j < kBarKs; ++j) {
+        bar_excess(b, j, e);
+        bar_score(j, e);
+    }
+    const int cand = bar_choice(now, bpm);
+    const float r_cand = cand ? bar_concentration(cand) : 0.0f;
+    if (!b.confirmed) {
+        if (cand && r_cand >= BAR_CONFIRM) {
+            b.hold = cand == b.cand ? b.hold + 1 : 1;
+            b.cand = cand;
+            if (b.hold >= BAR_HOLD_TICKS) {
+                bar_excess(b, bar_index(cand), e);
+                b.confirmed = true;
+                b.target_k = cand;
+                b.target = bar_downbeat(cand, e, cand * BAR_BINS);
+                b.cand = b.hold = b.release = b.move = 0;
+                bar_event(BarEvent::kConfirm);
+            }
+        } else {
+            b.cand = b.hold = 0;
+        }
+        return;
+    }
+    const int k = b.target_k;
+    const float r_k = bar_concentration(k);
+    b.release = bar_peak_of(k) < BAR_RELEASE ? b.release + 1 : 0;
+    if (b.release >= BAR_HOLD_TICKS) {
+        b.confirmed = false;
+        b.target_k = BAR_K_DEFAULT;
+        b.target = 0.0f;
+        b.cand = b.hold = b.release = b.move = 0;
+        bar_event(BarEvent::kRelease);
+        return;
+    }
+    if (cand && cand != k && r_cand >= BAR_CONFIRM && r_cand >= BAR_SWITCH_MARGIN * r_k) {
+        b.hold = cand == b.cand ? b.hold + 1 : 1;
+        b.cand = cand;
+        if (b.hold >= BAR_HOLD_TICKS) {
+            bar_excess(b, bar_index(cand), e);
+            b.target_k = cand;
+            b.target = bar_downbeat(cand, e, cand * BAR_BINS);
+            b.cand = b.hold = b.release = b.move = 0;
+            bar_event(BarEvent::kSwitch);
+            return;
+        }
+    } else {
+        b.cand = b.hold = 0;
+    }
+    const int n = k * BAR_BINS;
+    bar_excess(b, bar_index(k), e);
+    // BarMeter.places: the held downbeat's bin (the largest excess within one bin of the target) and the largest excess
+    // further away, each the first of equal maxima in index order (np.flatnonzero then np.argmax)
+    const int at = pymod_int(py_round(b.target * static_cast<float>(BAR_BINS)), n);
+    int held = -1, best = -1;
+    for (int i = 0; i < n; ++i) {
+        if (near_bin(n, at, i)) {
+            if (held < 0 || e[i] > e[held]) held = i;
+        } else if (best < 0 || e[i] > e[best]) {
+            best = i;
+        }
+    }
+    if (e[best] > 0.0f && e[best] >= BAR_PHASE_MARGIN * std::fmax(0.0f, e[held])) {
+        ++b.move;
+        if (b.move >= BAR_HOLD_TICKS) {
+            for (int i = 0; i < n; ++i) {   // np.where(near(best), e, -inf)
+                if (!near_bin(n, best, i)) e[i] = kNegInf;
+            }
+            b.target = bar_downbeat(k, e, n);
+            b.move = 0;
+            bar_event(BarEvent::kMove);
+        }
+    } else {
+        b.move = 0;
+    }
+}
+
+// tempo.BarMeter.step: this frame's strikes (age_s, strength) placed on the model grid at their own time (at = theta -
+// age_s * rate, the Python Listener's formula with this clock's rebased position and rate), the fold, the tick's decisions,
+// bar_sure and the shown bar.
+void KalmanClock::bar_step(const float* age_s, const float* strength, int n, float bpm, float now, float dt, bool tick) {
+    KalmanState& s = s_;
+    BarState& b = s.bar;
+    b.n_events = 0;
+    if (bpm <= 0.0f) {   // the tempo is gone: there is no bar
+        bar_reset(now);
+        b.bpm_last = b.catch_ = b.sure = 0.0f;
+        b.k = BAR_K_DEFAULT;
+        b.origin = b.phase = 0.0f;
+        return;
+    }
+    b.catch_ = b.catch_ < kCatchOff ? 0.0f : b.catch_ * std::exp(-dt / CLOCK_SLEW_S);
+    bool jumped = b.bpm_last > 0.0f && std::fabs(bpm / b.bpm_last - 1.0f) > CLOCK_JUMP;
+    b.bpm_last = bpm;
+    for (int a = 0; a < s.n_events; ++a) {
+        switch (s.events[a]) {
+            case ClockEvent::kStart:   // a new clock: nothing was on screen
+                bar_reset(now);
+                b.catch_ = b.sure = 0.0f;
+                b.k = BAR_K_DEFAULT;
+                b.origin = 0.0f;
+                jumped = false;
+                break;
+            case ClockEvent::kUp:
+            case ClockEvent::kDown:
+                bar_reset(now);
+                jumped = false;
+                break;
+            case ClockEvent::kSlip: {   // the strikes before it were folded on the grid half a beat back
+                for (int j = 0; j < kBarKs; ++j) {   // np.roll(seg, BAR_BINS // 2)
+                    float* seg = b.h + kBarT.off[j];
+                    const int nk = BAR_KS[j] * BAR_BINS;
+                    std::rotate(seg, seg + nk - BAR_BINS / 2, seg + nk);
+                }
+                b.origin = pymod(b.origin + kHalf, static_cast<float>(b.k));
+                b.target = pymod(b.target + kHalf, static_cast<float>(b.target_k));
+                b.catch_ = 1.0f;
+                break;
+            }
+        }
+    }
+    if (jumped) bar_reset(now);   // a new tempo the clock carried no grid across
+    const float keep = std::exp(-dt / BAR_TAU_S);
+    for (float& x : b.h) x *= keep;
+    b.mass *= keep;
+    b.q *= keep * keep;
+    for (int a = 0; a < n; ++a) {   // _fold: every k, split between the two nearest places
+        const float at = s.theta - age_s[a] * s.rate;
+        const float st = strength[a];
+        for (int j = 0; j < kBarKs; ++j) {
+            const int k = BAR_KS[j];
+            const int nk = k * BAR_BINS;
+            const float x = bar_frame(at, b.base, static_cast<float>(k)) * static_cast<float>(BAR_BINS);   // (at - base) % k
+            const float fi = std::floor(x);
+            const int i = static_cast<int>(fi);
+            const float f = x - fi;
+            float* h = b.h + kBarT.off[j];
+            h[pymod_int(i, nk)] += st * (1.0f - f);
+            h[pymod_int(i + 1, nk)] += st * f;
+        }
+        b.mass += st;
+        b.q += st * st;
+    }
+    if (tick) bar_decide(now, bpm);
+    const bool pending = b.k != b.target_k || b.origin != b.target;
+    if (b.confirmed && !pending) {
+        const float x = clampf((bar_peak_of(b.k) - BAR_RELEASE) / (BAR_CONFIRM - BAR_RELEASE), 0.0f, 1.0f);
+        b.sure_target = x * x * (3.0f - 2.0f * x) * s.phase_sure;
+    } else {
+        b.sure_target = 0.0f;
+    }
+    if (b.sure_target > b.sure) {
+        b.sure = std::fmin(b.sure_target, b.sure + dt / BAR_SURE_RISE_S);
+    } else {
+        b.sure = std::fmax(b.sure_target, b.sure - dt / BAR_SURE_FALL_S);
+    }
+    if (b.sure < kCatchOff) b.sure = 0.0f;   // the same 1e-3 as the catch's
+    if (pending && b.sure == 0.0f) {   // nothing is drawn: the bar may change
+        b.k = b.target_k;
+        b.origin = b.target;
+    }
+    const float u = s.shown + b.catch_ * (s.theta - s.shown);
+    const float kf = static_cast<float>(b.k);
+    b.phase = pymod(bar_frame(u, b.base, kf) - b.origin, kf) / kf;   // ((u - base - origin) % k) / k
 }
 
 void KalmanClock::rebase_time(float shift) {
     s_.now -= shift;
     s_.g_now -= shift;
     for (float& t : s_.ghit) t -= shift;  // -inf (never hit) stays -inf
+    s_.bar.t0 -= shift;                   // BarMeter._t0 is in the tracker's seconds
 }
 
 }  // namespace prph

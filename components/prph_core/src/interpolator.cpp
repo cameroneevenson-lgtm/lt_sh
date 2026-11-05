@@ -62,16 +62,19 @@ bool Interpolator::at(float t, Features& out) {
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
+        r.bar_sure = lerp(prev_.bar_sure, cur_.bar_sure, u);
     }
     if (since > 0.0f) {
         // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until
         // an analysis has crossed it.
         r.phase = run_on(cur_.phase, cur_.bpm, since);
-        // GROOVE: each entry's place runs on at its entry's tempo, wrapped at GROOVE_BEATS.
+        // BAR: the bar phase runs on the same way at bpm / bar_beats (interpolator.BAR), held short of the one.
+        if (cur_.bar_beats > 0.0f) r.bar_phase = run_on(cur_.bar_phase, cur_.bpm / cur_.bar_beats, since);
+        // GROOVE: each entry's place runs on at its entry's tempo, wrapped at the bar (bar_beats; GROOVE_BEATS while 0).
+        const float bar = cur_.bar_beats > 0.0f ? cur_.bar_beats : static_cast<float>(tempo::GROOVE_BEATS);
         for (int i = 0; i < cur_.n_groove; ++i) {
             const float bpm = cur_.groove[i][0];
-            r.groove[i][1] = floored_mod(cur_.groove[i][1] + bpm / 60.0f * since,
-                                         static_cast<float>(tempo::GROOVE_BEATS));
+            r.groove[i][1] = floored_mod(cur_.groove[i][1] + bpm / 60.0f * since, bar);
         }
         // DECAY: beat and hit fall with their own time constants.
         r.beat = cur_.beat * std::exp(-since / light_show::BEAT_TAU_S);

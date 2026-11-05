@@ -121,6 +121,12 @@ struct EffectState {
     float glow_motion = 0.0f;
     bool have_glow_bend = false;
     float glow_bend = 0.0f;
+    // The bar accent (wled_effects.bar_colour, docs/BAR_ACCENT_PLAN.md 1.5): the bar phase last drawn (None until the first
+    // frame) and the colour latched on the one, (key_turn, key_conf, chord_turn).
+    bool have_bar_last = false;
+    float bar_last = 0.0f;
+    bool have_bar_turns = false;
+    float bar_turns[3] = {0.0f, 0.0f, 0.0f};
 
     // The rate render() is called at ([wled] fps): set before the first frame (the drawing keeps show time, so it reads none).
     int draw_fps = prph::wled_effects::TUNED_FPS;

@@ -67,7 +67,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 148 constants
+// ---- tempo (prph_strk/tempo.py): 165 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -220,6 +220,25 @@ constexpr float GROOVE_TAU_S = 8.0f;
 constexpr float GROOVE_EVIDENCE = 4.0f;
 constexpr float GROOVE_FLOOR = 0.15f;
 constexpr int GROOVE_MAX = 12;
+// tempo.BAR_KS: tuple of 6 ints
+inline constexpr int BAR_KS[6] = {2, 3, 4, 5, 6, 7};
+constexpr int BAR_K_DEFAULT = 4;  // = GROOVE_BEATS
+constexpr int BAR_K_MAX = 7;
+constexpr int BAR_BINS = 12;
+constexpr float BAR_TAU_S = 12.0f;
+constexpr float BAR_EVIDENCE = 8.0f;
+constexpr int BAR_MIN_BARS = 2;
+constexpr float BAR_BARS_EDGE = 0.001f;
+constexpr float BAR_CONFIRM = 0.5f;
+constexpr float BAR_RELEASE = 0.3f;
+constexpr float BAR_TIE = 0.9f;
+// tempo.BAR_PREFER: tuple of 6 ints
+inline constexpr int BAR_PREFER[6] = {4, 2, 3, 5, 6, 7};
+constexpr float BAR_SWITCH_MARGIN = 1.25f;
+constexpr int BAR_HOLD_TICKS = 4;
+constexpr float BAR_PHASE_MARGIN = 1.2f;
+constexpr float BAR_SURE_RISE_S = 0.5f;
+constexpr float BAR_SURE_FALL_S = 0.3f;
 // tempo.NO_CHROMA: tuple of 12 floats
 inline constexpr float NO_CHROMA[12] = {
     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -445,7 +464,7 @@ constexpr float EVENT_FLAT_LO = 0.85f;
 constexpr float EVENT_FLAT_HI = 0.95f;
 }  // namespace prph::events
 
-// ---- wled_effects (prph_strk/wled_effects.py): 105 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 109 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -510,6 +529,10 @@ constexpr float PERC_FULL = 0.35f;
 constexpr float RING_BASE = 0.3f;
 constexpr float RING_MOOD = 0.7f;
 constexpr float DROP_SWELL = 1.2f;
+constexpr float BAR_SWELL_DEPTH = 0.35f;
+constexpr float BAR_RISE = 0.15f;
+constexpr float BAR_FALL = 0.55f;
+constexpr float BAR_SNAP_FROM = 0.0f;
 constexpr float TICK_SIGMA = 0.009f;
 constexpr float TICK_TAU_S = 0.08f;
 constexpr float TICK_FLOOR = 0.6f;

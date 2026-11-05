@@ -10,7 +10,7 @@
 
 namespace prph {
 
-constexpr int kMaxGroove = 16;
+constexpr int kMaxGroove = 19;   // kalman.h kGrooveMaxPlaces: the longest bar's beats (BAR_K_MAX) + GROOVE_MAX peaks
 
 struct Features {
     float levels[3] = {0.0f, 0.0f, 0.0f};  // bass, mid, treble, 0..1
@@ -39,10 +39,14 @@ struct Features {
     float melody_note = 0.0f;
     float melody_bend = 0.0f;
     float phase_sure = 1.0f;  // the beat clock's phase confidence 0..1 (tempo.Heard.phase_sure): the beat spark's brightness
+    // The bar (tempo.BarMeter, docs/BAR_ACCENT_PLAN.md 1.1): the once-per-bar swell and the colour snap read these three.
+    float bar_phase = 0.0f;   // 0..1 within the bar, the one at 0 (runs on between analyses at bpm / bar_beats)
+    float bar_beats = 0.0f;   // beats per bar the groove and the bar phase run on: 4 by default, 0 while the tempo is unknown
+    float bar_sure = 0.0f;    // how sure the bar is, 0..1 (eased): the swell's depth and the colour snap's gate; 0 = today's show
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 24 as
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 27 as
 // of 2026-11-05 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 23;
+constexpr int kFeatureFieldCount = 26;
 
 }  // namespace prph

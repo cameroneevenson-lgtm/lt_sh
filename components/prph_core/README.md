@@ -6,7 +6,9 @@ stays the reference; this is checked against it frame by frame.
 Rules: `float` for the signal path. `double` only where a time must follow the Python's float64 to the frame: the
 clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Mood, Entrance: the same
 `now += dt` and the same tests, against the `*_F64` constants), the effects' spark times, and the event detector's band
-table and centroid (`events.cpp`: once at init and once per fired event). No allocation after
+table and centroid (`events.cpp`: once at init and once per fired event), and the bar meter's bars-heard test
+(`kalman.cpp` `bar_eligible`: `(now - t0) * bpm / 60` against `BAR_MIN_BARS * k + BAR_BARS_EDGE`, so the time
+difference is exact as in the Python). No allocation after
 `Core::init` (the analysers live in `Core`, the draw state and the FFT scratch in `Buffers`), no ESP-IDF or FreeRTOS
 includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants come from the generated
 `prph_constants.h` and `prph_mic_curve.h`; never edit or retype them.
@@ -21,14 +23,22 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md): `Core` runs it beside the FFTs and reads it each
   analysis; the melody (M2) and the event detector (M3b) read it, the rest still read the FFTs (the plan's dual path, M1-M6).
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
-  against "none is the beat", fixed at 8 candidates a window); `effects` draws every flash (the events' strikes and top-ups, and the echoes) as collapsing
+  against "none is the beat", fixed at 8 candidates a window), with the groove and the bar meter beside it (`BarState`,
+  1,424 B: how many tracker beats make a bar and where the one is, from the events' strikes folded on every k of
+  `BAR_KS`, decided on the tracker's recompute tick; the groove runs on the bar's k, docs/BAR_ACCENT_PLAN.md). The clock's
+  rebase of theta (8 beats) is not a whole bar at k = 3, 5, 6, 7, so the groove and the bar meter place everything at
+  `(x - base) mod k` (`bar_frame`), `base` moving with every rebase and kept within one lcm(`BAR_KS`) = 420 beats of 0;
+  at k = 2 and 4 that is `x mod k` bit for bit. `effects` draws every flash (the events' strikes and top-ups, and the echoes) as collapsing
   Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
   per pixel), with the beat spark scaled by `Features.phase_sure`
-  (the clock's phase confidence).
+  (the clock's phase confidence), and the bar accent last: the whole strip dimmed by `bar_swell` (a raised cosine each side
+  of the one, `1 - BAR_SWELL_DEPTH x bar_sure x (1 - b)`, exactly 1 while `bar_sure` is 0) after `_final`'s division, and
+  the hue's key and chord latched on the one (`bar_colour`) while a bar is confirmed.
 - `src/`: library sources (`events.cpp` and `contrast.cpp` among them) plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into
-  `build/unit/<module>/`; an older layout's dump is refused, never misread).
+  `build/unit/<module>/`; an older layout's dump is refused, never misread). `test_bar` is the bar meter and the groove on
+  its k (`kalman.cpp`) against `tools/unit_vectors/bar.py`.
 
 ## The look
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat

@@ -272,6 +272,8 @@ void Core::analyse(Features& out) {
     prev_fed_open_ = fed_open;
     events_.step(spec_, dt);
     if (timed) lt = lap(kStEvents, lt);
+    tempo_.bar_step(events_, onsets_.now(), dt);   // the bar meter, one frame after the clock, as the Python Listener
+    if (timed) lt = lap(kStBar, lt);
     // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
     static const float kNoChroma[12] = {};
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
@@ -311,6 +313,9 @@ void Core::analyse(Features& out) {
     f.confidence = tempo_.confidence();
     f.phase = tempo_.phase();
     f.phase_sure = tempo_.phase_sure();
+    f.bar_phase = tempo_.bar_phase();
+    f.bar_beats = tempo_.bar_beats();
+    f.bar_sure = tempo_.bar_sure();
     f.t = static_cast<float>(t);
     f.n_events = events_.n_events();
     for (int i = 0; i < f.n_events; ++i) f.events[i] = events_.event(i);
@@ -349,8 +354,8 @@ void Core::analyse(Features& out) {
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed analyzer", "feed bank", "feed copy", "feed total", "gate",    "analyzer", "bank read", "onsets",
-        "timbre",        "tempo",     "harmony",   "entrance+mood", "events", "melody",   "contrast",  "features",
-        "analyse total"};
+        "timbre",        "tempo",     "harmony",   "entrance+mood", "events", "bar",      "melody",    "contrast",
+        "features",      "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

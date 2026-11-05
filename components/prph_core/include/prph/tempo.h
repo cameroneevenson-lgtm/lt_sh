@@ -26,6 +26,8 @@
 
 #include <cstdint>
 
+#include "prph/events.h"
+
 namespace prph {
 
 constexpr int kTempoOnsetCap = 64;    // onsets of the last WINDOW_S: <= 55 at MIN_IOI_S 0.15 s; power of two
@@ -55,6 +57,16 @@ struct TempoClockOut {
 class TempoClock {
 public:
     virtual void step(const TempoClockIn& in, TempoClockOut& out) = 0;
+
+    // tempo.BarMeter (docs/BAR_ACCENT_PLAN.md 1.3), run after the events: this frame's strikes as (age_s, strength) rows
+    // (the clock places them on its own grid: at = position - age_s * rate), the tracker's recompute flag as `tick`. A
+    // clock without a bar meter leaves the outputs at the Python's unknown-tempo values (0, 0, 0).
+    virtual void bar_step(const float* age_s, const float* strength, int n, float bpm, float now, float dt, bool tick) {
+        (void)age_s; (void)strength; (void)n; (void)bpm; (void)now; (void)dt; (void)tick;
+    }
+    virtual float bar_phase() const { return 0.0f; }
+    virtual float bar_beats() const { return 0.0f; }
+    virtual float bar_sure() const { return 0.0f; }
 
 protected:
     ~TempoClock() = default;
@@ -112,6 +124,13 @@ public:
     // One analysis frame: TempoTracker.step(onset_strength, now, onset_time, rise_db) as Listener calls it (strength > 0
     // only on the frame OnsetDetector reports an onset; onset_time its last_time() and rise_db its rise() then).
     void step(float onset_strength, float now, bool has_onset_time, float onset_time, float rise_db);
+
+    // TempoTracker.bar_step (docs/BAR_ACCENT_PLAN.md 1.3), after Events::step: the hop's strikes (ring_s == 0) go to the
+    // clock's bar meter as (age_s, strength) rows with this frame's recompute flag. `now` is the onset clock's.
+    void bar_step(const Events& ev, float now, float dt);
+    float bar_phase() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_phase() : 0.0f; }
+    float bar_beats() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_beats() : 0.0f; }
+    float bar_sure() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_sure() : 0.0f; }
 
     // Move every time the tracker holds back by `s` seconds, with OnsetDetector::rebase (Core's clock rebase). The
     // clock (KalmanClock::rebase_time) moves with it; the tracker does not forward the call.

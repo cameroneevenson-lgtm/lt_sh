@@ -265,6 +265,38 @@ float rainbow_hue(float dt, EffectState& s) {
     return -pymin(W::RAINBOW_MAX, pymax(-W::RAINBOW_MAX, W::RAINBOW_HUE_PER_WAVE * s.rainbow_push));
 }
 
+// wled_effects.bar_swell: the bar accent's whole-strip scale (docs/BAR_ACCENT_PLAN.md 4): a raised cosine each side of the
+// one (the bloom starts BAR_RISE of a bar before it and has faded BAR_FALL after), dimming BAR_SWELL_DEPTH x bar_sure
+// between. 1.0 exactly while bar_sure is 0 (today's frame bit for bit) and at the one. The phase and sure are guarded as
+// the Python's _finite and _unit.
+float bar_swell(const Features& f) {
+    const float sure = clip01(f.bar_sure);
+    if (sure <= 0.0f) return 1.0f;
+    const float p = finite(f.bar_phase);
+    const float d = p < 1.0f - W::BAR_RISE ? p : p - 1.0f;
+    const float w = d >= 0.0f ? W::BAR_FALL : W::BAR_RISE;
+    const float b = 0.5f * (1.0f + std::cos(kPi * pymin(1.0f, std::fabs(d) / w)));
+    return 1.0f - W::BAR_SWELL_DEPTH * sure * (1.0f - b);
+}
+
+// wled_effects.bar_colour: (key_turn, key_conf, chord_turn) the hue reads (the colour snap): while a bar is confirmed
+// (bar_sure > BAR_SNAP_FROM) the latch takes the live values only on the one (bar_phase fell since the last draw) and holds
+// between; with no confirmed bar the live values, and the latch refreshed every frame so a later confirm starts from the
+// colour on screen. bar_last is set every frame.
+void bar_colour(const Features& f, EffectState& s, float* turns) {
+    const float phase = finite(f.bar_phase);
+    const bool wrapped = s.have_bar_last && phase < s.bar_last;
+    if (clip01(f.bar_sure) <= W::BAR_SNAP_FROM || !s.have_bar_turns || wrapped) {
+        s.bar_turns[0] = f.key_turn;
+        s.bar_turns[1] = f.key_conf;
+        s.bar_turns[2] = f.chord_turn;
+        s.have_bar_turns = true;
+    }
+    s.bar_last = phase;
+    s.have_bar_last = true;
+    for (int i = 0; i < 3; ++i) turns[i] = s.bar_turns[i];
+}
+
 // 0..1: the colour the music picks (the key's home and the chord's shift as far as the key is sure, else the sound's
 // brightness), on a circular spring (never the long way): an S-shaped turn.
 float base_hue(const Features& f, float dt, EffectState& s) {
@@ -277,8 +309,10 @@ float base_hue(const Features& f, float dt, EffectState& s) {
     }
     const float without = kTwoPi * (W::SOUND_DARK_HUE + (W::SOUND_BRIGHT_HUE - W::SOUND_DARK_HUE)
                                                             * ramp(s.sound, W::SOUND_DULL, W::SOUND_BRIGHT));
-    const float key = kTwoPi * (f.key_turn + f.chord_turn);
-    const float w = ramp(f.key_conf, W::KEY_COLOUR_FROM, W::KEY_COLOUR_FULL);
+    float turns[3];
+    bar_colour(f, s, turns);   // (key_turn, key_conf, chord_turn): live, or latched on the one once a bar is confirmed
+    const float key = kTwoPi * (turns[0] + turns[2]);
+    const float w = ramp(turns[1], W::KEY_COLOUR_FROM, W::KEY_COLOUR_FULL);
     const float tx = (1.0f - w) * std::cos(without) + w * std::cos(key);
     const float ty = (1.0f - w) * std::sin(without) + w * std::sin(key);
     return s.springs.hue.step(std::atan2(ty, tx) / kTwoPi, dt);
@@ -935,13 +969,14 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     // envelope, so the drop swells in rather than jumping
     const float swell = pymax(0.0f, s.springs.swell.follow(pymax(clip01(f.entrance), clip01(f.hit)), dt));
     const float scale = 1.0f + W::DROP_SWELL * swell;
+    const float bar = bar_swell(f);   // the bar's swell last (after _final), as the Python: a drop's swell rides on it
     for (int j = 0; j < n; ++j) {  // _final: a pixel over full is scaled down whole, keeping its hue, not clipped toward pastel
         float* p = rgb + 3 * j;
         for (int ch = 0; ch < 3; ++ch) p[ch] *= scale;
         const float mx = pymax(1.0f, pymax(pymax(p[0], p[1]), p[2]));
-        p[0] /= mx;
-        p[1] /= mx;
-        p[2] /= mx;
+        p[0] = p[0] / mx * bar;
+        p[1] = p[1] / mx * bar;
+        p[2] = p[2] / mx * bar;
     }
     for (int i = 0; i < 3 * n; ++i) rgb[i] = npclip(rgb[i], 0.0f, 1.0f);
     s.frame += 1;
