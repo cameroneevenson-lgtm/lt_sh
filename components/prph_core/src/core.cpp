@@ -311,11 +311,6 @@ void Core::analyse(Features& out) {
     f.confidence = tempo_.confidence();
     f.phase = tempo_.phase();
     f.phase_sure = tempo_.phase_sure();
-    // the cross layer (polyrhythm.PolyMeter): none is ever confirmed yet, so its idle values (the port is W4's)
-    f.cross_bpm = 0.0f;
-    f.cross_phase = 0.0f;
-    f.cross_sure = 0.0f;
-    f.cross_x = 0.5f;
     f.t = static_cast<float>(t);
     f.n_events = events_.n_events();
     for (int i = 0; i < f.n_events; ++i) f.events[i] = events_.event(i);

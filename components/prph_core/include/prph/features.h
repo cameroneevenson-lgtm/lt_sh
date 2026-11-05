@@ -39,15 +39,10 @@ struct Features {
     float melody_note = 0.0f;
     float melody_bend = 0.0f;
     float phase_sure = 1.0f;  // the beat clock's phase confidence 0..1 (tempo.Heard.phase_sure): the beat spark's brightness
-    float cross_bpm = 0.0f;    // polyrhythm: the cross layer's beats a minute (0 = none): the second pulse's cadence ...
-    float cross_phase = 0.0f;  // ... 0..1 within the cross beat (runs on at cross_bpm between analyses, held short of it) ...
-    float cross_sure = 0.0f;   // ... how sure the layer is, 0..1: the second pulse's brightness ...
-    float cross_x = 0.5f;      // ... and where it plays along the strip, 0..1
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 28 as
-// of 2026-11-04 (M3b: events and echoes in place of ticks, echoes, crash, wide and wide_at; checked with
-// dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 27;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 24 as
+// of 2026-11-05 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 23;
 
 }  // namespace prph

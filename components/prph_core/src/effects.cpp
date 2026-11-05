@@ -11,8 +11,8 @@
 //   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the saturation scale and the brightness
 //      ceiling by the energy
 //   6. apply_melody_glow (the glow, its ring taken back from beside it, then its light painted over the picture), then
-//      apply_ticks (update_hit_tau, step_dir_hits (the events' strikes and top-ups, the echoes, the cross landing), dir_light:
-//      every flash a Dirichlet kernel, the clock's (beat spark, cross spark, beat ring) stateless per draw; the dark lobes
+//      apply_ticks (update_hit_tau, step_dir_hits (the events' strikes and top-ups, the echoes), dir_light:
+//      every flash a Dirichlet kernel, the clock's (beat spark, beat ring) stateless per draw; the dark lobes
 //      darken the picture, then the brightest light is added)
 //   7. drop_accent (the swell, sprung), _final (a pixel over full scaled down whole) and the clip.
 //
@@ -292,10 +292,10 @@ inline void hit_tint(const EffectState& s, int i, float* out) {
 
 // -- the flashes: Dirichlet kernels ---------------------------------------------------------------------------------------
 //
-// wled_effects.step_dir_hits / land_cross / dir_light / clock_kernels / dirichlet_kernel (docs/M3B_PLAN.md 1.4). Every flash
+// wled_effects.step_dir_hits / dir_light / clock_kernels / dirichlet_kernel (docs/M3B_PLAN.md 1.4). Every flash
 // is a collapsing kernel: a heard event's strike (reach, N end and collapse from the event, its age counted from `key`, its
-// life from `born`), a ring top-up of its flash, an echo, the cross beat's landing, and, stateless per draw, the beat spark,
-// the cross spark and the beat ring. A hit's age edge (dropped DIR_LIFE_S after its birth) falls on draws at every rate;
+// life from `born`), a ring top-up of its flash, an echo, and, stateless per draw, the beat spark
+// and the beat ring. A hit's age edge (dropped DIR_LIFE_S after its birth) falls on draws at every rate;
 // kTimeEdgeS on it, as the float32 reference (esp_profile.f32_time_edges sets DIR_EDGE_EPS_S to it). The kernel runs without
 // libm or a divide per pixel: cos u across the pixels by rotation (u steps by pi dx / reach, per kernel: one sin and one cos
 // each, in double), from the pixel nearest the flash both ways (the kernel is sharpest there, so the rotation's drift is least
@@ -303,7 +303,6 @@ inline void hit_tint(const EffectState& s, int i, float* out) {
 
 constexpr float kDirLifeEdge = W::DIR_LIFE_S - kTimeEdgeS;   // a hit at least this old is dropped
 constexpr float kInvBeatLead = 1.0f / W::BEAT_LEAD;
-constexpr float kInvCrossLead = 1.0f / W::CROSS_LEAD;
 constexpr int kDirTerms = W::DIR_N + 1;                      // S_m up to m = DIR_N + 1 (the blend's upper kernel)
 struct InvOdd {
     float v[kDirTerms + 1];
@@ -332,7 +331,7 @@ inline float rise_gain(float tau) {
 }
 
 // wled_effects._strike: a new flash for event `e` heard on the frame at show time `t`: born age_s before it with its filter
-// stepped that age on (as land_cross does), keyed on the strike's peak (t - age - ring_s), the kernel's dials from the event.
+// stepped that age on, keyed on the strike's peak (t - age - ring_s), the kernel's dials from the event.
 void strike(EffectState& s, const Event& e, float t, float amount, float tau) {
     const float age = pymin(pymax(0.0f, e.age_s), W::DIR_LIFE_S - 2.0f * kTimeEdgeS);
     DirHit h;
@@ -365,37 +364,7 @@ bool top_up(EffectState& s, const Event& e, float t, float amount, float gain) {
     return false;
 }
 
-inline float cross_place(const Features& f) { return pymin(1.0f - W::CROSS_EDGE, pymax(W::CROSS_EDGE, f.cross_x)); }
-
 inline bool shadows_ride_beat(const Features& f) { return f.bpm > 0.0f && f.confidence >= tempo::TEMPO_CONF_MIN; }
-
-// wled_effects.land_cross: when cross_phase has wrapped since the last draw, a hit at cross_place, CROSS_LAND x cross_sure
-// bright and born at the beat's own time (its filter stepped the phase already run on). Nothing while cross_sure is 0 or the
-// shadows are off the beat; the wrap is still tracked.
-void land_cross(const Features& f, float gain, EffectState& s) {
-    if (f.cross_bpm <= 0.0f) {
-        s.have_cross_last = false;
-        s.cross_bpm_last = 0.0f;
-        return;
-    }
-    const float phase = clip01(f.cross_phase);
-    bool have = s.have_cross_last;
-    const float last = s.cross_last;
-    if (std::fabs(f.cross_bpm - s.cross_bpm_last) > W::CROSS_NEW_TEMPO * s.cross_bpm_last) have = false;   // a new layer
-    s.cross_last = phase;
-    s.have_cross_last = true;
-    s.cross_bpm_last = f.cross_bpm;
-    if (!have || last - phase <= W::CROSS_WRAP || clip01(f.cross_sure) <= 0.0f || !shadows_ride_beat(f)) return;
-    const float age = pymin(phase * 60.0f / f.cross_bpm, W::DIR_LIFE_S - 2.0f * kTimeEdgeS);
-    DirHit h;
-    h.inflow = gain * W::CROSS_LAND * clip01(f.cross_sure);
-    h.level = 0.0f;
-    inertia::rise_decay(h.inflow, h.level, inertia::rise_decay_coeffs(age, W::TICK_RISE_S, s.hit_tau));
-    h.at = cross_place(f);
-    h.born = f.t - age;
-    h.key = h.born;
-    push_hit(s, h);
-}
 
 // The afterglow for this frame (s.hit_tau): DENSE_TAU_SHARE of the eased gap between frames carrying a strike (a heard
 // event's, not a ring top-up, or an echo), DENSE_TAU_MIN..TICK_TAU_S. A pause counts as a long gap at once.
@@ -413,8 +382,8 @@ void update_hit_tau(const Features& f, EffectState& s) {
 }
 
 // The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those DIR_LIFE_S
-// past their `born` dropped (a top-up moves `born`, so any hit, not only the oldest; the rest keep their order), the cross
-// beat's landing, then this frame's events: a strike (ring_s 0) born where it peaked with TICK_FLOOR + strength, dimmed by the
+// past their `born` dropped (a top-up moves `born`, so any hit, not only the oldest; the rest keep their order), then this
+// frame's events: a strike (ring_s 0) born where it peaked with TICK_FLOOR + strength, dimmed by the
 // calm favour; a ring top-up tops its live flash up to its strength (dimmed, no floor) and restarts its life, or, its flash
 // gone, is drawn as a strike at that strength; an echo at its own strength, no floor, no dim.
 void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
@@ -436,7 +405,6 @@ void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
     s.dir_count = keep;
     const float gain = rise_gain(tau);
     const float dim = 1.0f - W::TICK_CALM_FAVOUR * m;
-    land_cross(f, gain * dim, s);
     const int ne = (f.n_events < kMaxEvents) ? f.n_events : kMaxEvents;
     for (int k = 0; k < ne; ++k) {
         const Event& e = f.events[k];
@@ -526,7 +494,7 @@ void paint_kernel(const float* x, int n, float at, float reach, float size, floa
 // wled_effects.dir_kernels + clock_kernels: light (>= 0) and dark (<= 0) per pixel at show time f.t. The live hits' kernels
 // (each its envelope x the kernel at its age's N, the age from the strike's peak `key`: N 1 -> n_end over collapse_s, the
 // reach grown by DIR_REACH_GROW_S of itself per second of age), and the clock's, stateless per draw: while the shadows ride
-// the beat the beat spark (reach DIR_W, N 1 -> DIR_N as it lands) onto the bass end, the cross layer's onto cross_place, and
+// the beat the beat spark (reach DIR_W, N 1 -> DIR_N as it lands) onto the bass end, and
 // the beat ring at `ring` bright (reach RING_REACH, N RING_N) where the Analyzer's decaying beat has got to, 1 - beat. The
 // positive lobes' brightest and the negative lobes' deepest. Returns whether any pixel is dark.
 bool dir_light(const Features& f, int n, EffectState& s, float ring, float* light, float* dark) {
@@ -548,15 +516,6 @@ bool dir_light(const Features& f, int n, EffectState& s, float ring, float* ligh
         if (lead > 0.0f && bright > 0.0f)
             paint_kernel(x, n, W::BEAT_FROM * (1.0f - lead), W::DIR_W,
                          1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * smoothstep(lead), bright, light, dark);
-        if (f.cross_bpm > 0.0f) {   // the cross layer's dimmer spark, onto its place
-            const float clead = (clip01(f.cross_phase) - (1.0f - W::CROSS_LEAD)) * kInvCrossLead;
-            const float cbright = W::CROSS_LEVEL * clead * clip01(f.cross_sure);
-            if (clead > 0.0f && cbright > 0.0f) {
-                const float place = cross_place(f);
-                paint_kernel(x, n, place + ((place < 0.5f) ? W::CROSS_FROM : -W::CROSS_FROM) * (1.0f - clead), W::DIR_W,
-                             1.0f + (static_cast<float>(W::DIR_N) - 1.0f) * smoothstep(clead), cbright, light, dark);
-            }
-        }
     }
     if (ring > 0.0f)
         paint_kernel(x, n, 1.0f - clip01(f.beat), W::RING_REACH, static_cast<float>(W::RING_N), ring, light, dark);
@@ -624,7 +583,7 @@ void take_back(float* rgb, const float* glow, int n, float added, const float* s
 inline float pixel_step(const float* x, int n) { return pymax((n > 1) ? std::fabs(x[1] - x[0]) : 1.0f, 1e-9f); }
 
 // Draw the flashes, every one a Dirichlet kernel: the heard events and their echoes (step_dir_hits) and the clock's (beat
-// spark, cross spark, and the beat ring at `ring`; dir_light). Their negative lobes darken the picture (the deepest at each
+// spark and the beat ring at `ring`; dir_light). Their negative lobes darken the picture (the deepest at each
 // pixel), then the brightest of their positive lobes is added, in the picture's colour where it lands (hit_tint, HIT_SAT).
 // The frame's afterglow (update_hit_tau) is set first, from every strike this frame carries.
 void apply_ticks(float* rgb, const Features& f, int n, float m, float dt, EffectState& s, float ring) {

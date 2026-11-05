@@ -2,7 +2,7 @@
 // shadows drawn at a per-pixel energy, their movement (the beat's alone: lines are lights), the groove's surges, the
 // rainbow, the music's colours (the key and chord, else the sound's brightness), the melody glow and its ring (drawn
 // before the flashes), every flash one collapsing Dirichlet kernel (their dark lobes taking light from the picture): the
-// heard events and their echoes, the cross beat's landing, and the clock's converging beat spark, cross spark and beat ring;
+// heard events and their echoes, and the clock's converging beat spark and beat ring;
 // then the drop's swell. Every flash is in the picture's own colour.
 // The drawing has no options (2026-11-03: Cameron's look is the only one). See the .cpp for the order-sensitive update
 // order.
@@ -122,9 +122,6 @@ struct EffectState {
     bool have_glow_bend = false;
     float glow_bend = 0.0f;
 
-    // The cross layer's phase at the last draw (cross_last, for its wrap) and the tempo it was running at.
-    bool have_cross_last = false;
-    float cross_last = 0.0f, cross_bpm_last = 0.0f;
     // The rate render() is called at ([wled] fps): set before the first frame (the drawing keeps show time, so it reads none).
     int draw_fps = prph::wled_effects::TUNED_FPS;
     // The springs' state: the springs; the drop's lift before its spring; where the shadows are drawn (whole waves + a part,

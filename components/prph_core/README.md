@@ -21,11 +21,11 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md): `Core` runs it beside the FFTs and reads it each
   analysis; the melody (M2) and the event detector (M3b) read it, the rest still read the FFTs (the plan's dual path, M1-M6).
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
-  against "none is the beat", fixed at 8 candidates a window); `effects` draws the ticks and echoes as collapsing
+  against "none is the beat", fixed at 8 candidates a window); `effects` draws every flash (the events' strikes and top-ups, and the echoes) as collapsing
   Dirichlet kernels (a 64-hit ring buffer in `EffectState`, the kernel by rotation and the Chebyshev recurrence, no libm
   per pixel), with the beat spark scaled by `Features.phase_sure`
   (the clock's phase confidence).
-- `src/`: library sources plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
+- `src/`: library sources (`events.cpp` and `contrast.cpp` among them) plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into
   `build/unit/<module>/`; an older layout's dump is refused, never misread).
@@ -33,7 +33,7 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 ## The look
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat
 clock (the only clock, EPDA association) and the groove, the rainbow, the music's colours, the melody glow, the interlaced
-and sprung drawing, coloured and clear hits (ticks as collapsing Dirichlet kernels, the beat spark), and the locked dither in the output stage. `Config` keeps only the
+and sprung drawing, coloured and clear hits (every flash one collapsing Dirichlet kernel from `events.h`, the beat spark), and the locked dither in the output stage. `Config` keeps only the
 installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the timbre bands, the
 silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
 picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 1 (since 2026-11-04), as every parity run does.

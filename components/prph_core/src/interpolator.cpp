@@ -62,13 +62,11 @@ bool Interpolator::at(float t, Features& out) {
         r.melody_weight = lerp(prev_.melody_weight, cur_.melody_weight, u);
         r.melody_bend = lerp(prev_.melody_bend, cur_.melody_bend, u);
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
-        r.cross_x = lerp(prev_.cross_x, cur_.cross_x, u);
     }
     if (since > 0.0f) {
         // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until
-        // an analysis has crossed it; the cross layer's phase the same at the cross tempo.
+        // an analysis has crossed it.
         r.phase = run_on(cur_.phase, cur_.bpm, since);
-        r.cross_phase = run_on(cur_.cross_phase, cur_.cross_bpm, since);
         // GROOVE: each entry's place runs on at its entry's tempo, wrapped at GROOVE_BEATS.
         for (int i = 0; i < cur_.n_groove; ++i) {
             const float bpm = cur_.groove[i][0];
