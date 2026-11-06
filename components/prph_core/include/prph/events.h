@@ -54,6 +54,10 @@ constexpr int kEventsHistMax = 26;                          // frames_spanning(E
 constexpr int kEventsLiveMax = kMaxEvents + 4;              // live events (see above)
 constexpr int kEventsRows = events::EVENT_LAG + kResMaxSub; // level rows: the lag's history, then the hop's sub-blocks
 
+// tempo.x_of_hz: where a frequency sits along the strip, 0..1 (a third of it for each of TICK_BANDS, log frequency within
+// it, clipped at the ends). The events place their strikes with it; the onsets read the band's top edge with it.
+double x_of_hz(double hz);
+
 // numpy.median over n float values (n <= kEventsHistMax): sorts `values` in place; the middle element, or for an even n the
 // mean of the two middle ones (numpy's semantics). n == 0 gives 0.
 float event_median(float* values, int n);
@@ -112,6 +116,7 @@ struct EventsState {
     int64_t lost;                           // groups refused by a full live list, since init
     int n_events;
     Event out[kMaxEvents];
+    float span_lo[kMaxEvents];              // per event in out: a strike's span's bottom edge on the strip (EventDetector.spans)
 };
 
 class Events {
@@ -127,6 +132,8 @@ public:
     const Event& event(int i) const { return s_.out[i]; }
     float breadth() const { return s_.breadth; }
     float kick() const { return s_.kick; }
+    // Event i's span's bottom edge on the strip (a strike's; EventDetector.spans; 0 for a top-up).
+    float span_lo(int i) const { return s_.span_lo[i]; }
     int64_t events_total() const { return s_.events_total; }
     int64_t dropped() const { return s_.dropped; }
     int64_t lost() const { return s_.lost; }
@@ -143,7 +150,7 @@ private:
     float flatness_of(const float* mag, int mag_n, const int* bands, int n_bands) const;
     void ring(const float* mag, int mag_n, const float* level, int64_t j_now);
     void remove_live(int i);
-    void push_event(const Event& e);
+    void push_event(const Event& e, float span_lo = 0.0f);
 
     EventsState s_;
 };

@@ -6,7 +6,6 @@
 #include "capture.h"
 #include "ddp.h"
 #include "esp_log.h"
-#include "fft_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "heapmark.h"
@@ -47,9 +46,7 @@ extern "C" void app_main(void) {
     lt::heap_mark("net");
     if (!lt::http::start()) ESP_LOGE(TAG, "no HTTP server");
     lt::heap_mark("http");
-    // Before any show: esp-dsp's twiddle table (prph's FFT needs it) and both backends on fixed signals (/status
-    // fft_check); then a loud passage through the render's Gaussian table against the host's exact frame (render_check).
-    if (!lt::fft_check::run()) ESP_LOGE(TAG, "the FFT backend check failed: see fft_check");
+    // Before any show: a loud passage through the render's Gaussian table against the host's exact frame (render_check).
     if (!lt::render_check::run()) ESP_LOGE(TAG, "the render check failed: see render_check");
 #if CONFIG_PRPH_DDP
     // The DDP receiver in place of the show: the mic, /capture and the benchmarks stay idle.

@@ -85,6 +85,7 @@ void HarmonyTracker::reset() {
     for (int i = 0; i < 12; ++i) {
         quick_[i] = 0.0f;
         avg_[i] = 0.0f;
+        recent_[i] = 0.0f;
     }
     cur_ = -1;
     cur_conf_ = 0.0f;
@@ -123,6 +124,8 @@ Harmony HarmonyTracker::step(const float* chroma_now, float tonal, float dt) {
     const float weight = ramp(tonal, 0.0f, H::FULL_TONAL);      // a non-tonal frame barely counts to the key
     const float rate = dt / std::fmax(dt, std::fmin(age_, tau_)) * weight;
     for (int i = 0; i < 12; ++i) avg_[i] += (chroma_now[i] - avg_[i]) * rate;
+    const float rate_recent = dt / std::fmax(dt, std::fmin(age_, H::KEY_RECENT_S)) * weight;
+    for (int i = 0; i < 12; ++i) recent_[i] += (chroma_now[i] - recent_[i]) * rate_recent;
     since_key_ += dt;
     if (since_key_ >= H::KEY_EVERY_S - kTimerEps) {
         since_key_ = 0.0f;
@@ -148,11 +151,11 @@ void HarmonyTracker::chord(const float* chroma_now, float dt) {
     for (int i = 0; i < 12; ++i) unit[i] = quick_[i] / norm;
     float scores[HARMONY_CHORDS];
     int best = 0;
-    for (int c = 0; c < HARMONY_CHORDS; ++c) {                  // templates @ unit - bias; argmax keeps the first of a tie
+    for (int c = 0; c < HARMONY_CHORDS; ++c) {  // templates @ unit - bias; argmax keeps the first of a tie (within CHORD_TIE)
         float s = 0.0f;
         for (int i = 0; i < 12; ++i) s += templates_[c][i] * unit[i];
         scores[c] = s - bias_[c];
-        if (scores[c] > scores[best]) best = c;
+        if (scores[c] > scores[best] + H::CHORD_TIE) best = c;
     }
     if (ramp(scores[best], H::CHORD_FLOOR, H::CHORD_FULL) <= 0.0f) {    // nothing fits (noise, a clash)
         cand_ = -1;
@@ -221,7 +224,34 @@ void HarmonyTracker::update_key() {
     key_raw_ = ramp(r[key_], H::KEY_FLOOR, H::KEY_FULL) * clarity * std::fmin(1.0f, age_ / H::KEY_FADE_S);
     // the match drops: the memory shortens, so a modulation is followed in a phrase, not half a minute
     peak_ = std::fmax(r_best, peak_ - H::KEY_EVERY_S / H::KEY_PEAK_FALL_S);
-    tau_ = H::KEY_TAU_MAX_S - (H::KEY_TAU_MAX_S - H::KEY_TAU_MIN_S) * ramp(peak_ - r_best, H::KEY_FORGET_FROM, H::KEY_FORGET_FULL);
+    float forget = ramp(peak_ - r_best, H::KEY_FORGET_FROM, H::KEY_FORGET_FULL);
+    // the recent chroma's best key signature against the current key's (a major key and its relative minor share one):
+    // when it leads, the memory shortens too, so a modulation does not pass through the keys between (M5)
+    float rmean = 0.0f;
+    for (int i = 0; i < 12; ++i) rmean += recent_[i];
+    rmean = rmean / 12.0f;
+    float rdev[12];
+    for (int i = 0; i < 12; ++i) rdev[i] = recent_[i] - rmean;
+    const float rspread = norm12(rdev);
+    if (rspread > H::SOUND_FLOOR) {
+        float sig[12];
+        for (int s = 0; s < 12; ++s) sig[s] = -1e30f;
+        for (int k = 0; k < HARMONY_KEYS; ++k) {
+            float v = 0.0f;
+            for (int i = 0; i < 12; ++i) v += profiles_[k][i] * (rdev[i] / rspread);
+            const int s = signature(k);
+            sig[s] = std::fmax(sig[s], v);
+        }
+        float top = sig[0];
+        for (int s = 1; s < 12; ++s) top = std::fmax(top, sig[s]);
+        forget = std::fmax(forget, ramp(top - sig[signature(key_)], H::KEY_DISAGREE_FROM, H::KEY_DISAGREE_FULL));
+    }
+    tau_ = H::KEY_TAU_MAX_S - (H::KEY_TAU_MAX_S - H::KEY_TAU_MIN_S) * forget;
+}
+
+int HarmonyTracker::signature(int k) {
+    // a major key's tonic, or a minor key's relative major's (colour_turns' home)
+    return k < 12 ? k : mod12(k % 12 + 3);
 }
 
 bool HarmonyTracker::relative(int a, int b) const {

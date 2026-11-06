@@ -1,29 +1,25 @@
 # Hot code in IRAM instead of the flash cache (W5 step 2, then step A). Same bits, only where they are linked: the analysis
 # (core 0) and the draw (core 1) no longer fight over the one flash cache for these objects' instructions.
-# prph_core, hottest first (per-stage /status timings), then the draw-side interpolator and core.o (feed, gate FFT, the
-# analyse sequence, render). Constants and rodata stay in flash. ticks, onset and crash_contrast
-# are the least hot (about 9 KB); they left IRAM at prph_core dc99f7d and came back once the rule fold freed room. Check: build_hybrid/lt_sh.map, symbols under .iram0.text.
+# prph_core, hottest first (per-stage /status timings), then the draw-side interpolator and core.o (feed, the gate, the
+# analyse sequence, render). Constants and rodata stay in flash. onset is the least hot; the FFT, wide hits, ticks and crash
+# are gone from prph_core (M3b, M6). Check: build_hybrid/lt_sh.map, symbols under .iram0.text.
 [mapping:prph_core_hot]
 archive: libprph_core.a
 entries:
-    fft (noflash_text)
     analyzer (noflash_text)
-    wide_hits (noflash_text)
     timbre (noflash_text)
     pitch (noflash_text)
     effects (noflash_text)
     output (noflash_text)
     interpolator (noflash_text)
-    ticks (noflash_text)
     onset (noflash_text)
-    crash_contrast (noflash_text)
     core (noflash_text)
 
 # newlib libm's float entry points the per-band and per-bin loops call (powf, logf, sqrtf; expf for the springs and
 # envelopes), with expf's scaling helper and the error path they reference. Since prph_core 367daea (W6: the render's
 # Gaussian table, its hoisted shadow gaps and fast floor) sinf/cosf (about 22 a frame), floorf and sinf's argument
 # reduction are per frame, not per pixel: they went back to flash (1.3 KB of IRAM).
-# The double versions (e_pow, e_exp, k_rem_pio2: wide_hits' doubles) stay in flash: 8 KB.
+# The double versions (e_pow, e_exp, k_rem_pio2) stay in flash.
 [mapping:libm_hot]
 archive: libm.a
 entries:
@@ -44,10 +40,3 @@ archive: libgcc.a
 entries:
     _divsf3 (noflash_text)
 
-# esp-dsp's radix-2 kernel (the ESP32 assembly) and the bit-reversal it needs (main/fft_backend.cpp).
-# Its bit-reversal lookup tables (16 KB rodata) stay in flash.
-[mapping:esp_dsp_hot]
-archive: libespressif__esp-dsp.a
-entries:
-    dsps_fft2r_fc32_ae32_ (noflash_text)
-    dsps_fft2r_fc32_ansi (noflash_text)

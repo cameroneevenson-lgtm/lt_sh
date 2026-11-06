@@ -51,6 +51,7 @@ private:
     void set_chord(int index);
     void update_key();
     bool relative(int a, int b) const;
+    static int signature(int k);     // the key's signature: its major tonic (a minor key: its relative major's)
     Harmony publish(float tonal);
 
     float templates_[HARMONY_CHORDS][12] = {};
@@ -64,6 +65,7 @@ private:
     float cand_t_ = 0.0f;
     float poor_t_ = 0.0f;
     float avg_[12] = {};
+    float recent_[12] = {};          // the chroma over about KEY_RECENT_S (the signature-disagreement forgetting)
     float age_ = 0.0f;
     int key_ = -1;                   // index of the current key's profile, -1 none
     int rival_ = -1;

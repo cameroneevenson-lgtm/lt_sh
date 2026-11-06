@@ -73,28 +73,45 @@ inline void copy_or_resample(const float* rgb, int n_virtual, int n_leds, int i,
     }
 }
 
-// wled_output._limiter_scale: the scale this frame gets, given the sum of its channel values (0..255 units). The scale
-// this frame needs applies at once; the applied scale climbs back toward 1 with recover_s, and never exceeds this frame's
-// own requirement.
+}  // namespace
+
+// wled_output._limiter_scale (output.h). In double, as the Python (one scalar a frame): the scale feeds itself back every
+// frame, so a float recurrence drifts from the Python's over a run.
 float limiter_step(Limiter& limiter, float total, int n_leds, float dt) {
-    const float idle = static_cast<float>(n_leds) * limiter.idle_ma_per_led;
-    const float est = idle + (limiter.ma_per_led / 3.0f / 255.0f) * total;
-    float target = 1.0f;
-    if (est > limiter.max_ma && est > idle) {
-        target = (limiter.max_ma - idle) / (est - idle);
-        if (target < 0.0f) target = 0.0f;
+    const double idle = static_cast<double>(n_leds) * static_cast<double>(limiter.idle_ma_per_led);
+    const double est = idle + (static_cast<double>(limiter.ma_per_led) / 3.0 / 255.0) * static_cast<double>(total);
+    const double max_ma = static_cast<double>(limiter.max_ma);
+    double target = 1.0;
+    if (est > max_ma && est > idle) {
+        target = (max_ma - idle) / (est - idle);
+        if (target < 0.0) target = 0.0;
     }
-    float applied;
+    double applied;
     if (target < limiter.scale) {
         applied = target;
     } else {
-        const float step = (dt > 0.0f ? dt : 0.0f) / limiter.recover_s;
-        applied = limiter.scale + (target - limiter.scale) * (1.0f - std::exp(-step));
+        const double step = (dt > 0.0f ? static_cast<double>(dt) : 0.0) / static_cast<double>(limiter.recover_s);
+        applied = limiter.scale + (target - limiter.scale) * (1.0 - std::exp(-step));
         if (applied > target) applied = target;
     }
     limiter.scale = applied;
-    return applied;
+    return static_cast<float>(applied);
 }
+
+namespace {
+
+// A float32 sum with Kahan compensation: about float eps whatever the count (the Python sums in float64; a plain float
+// running sum of 864 values drifts by ~1e-4 relative). A few FPU operations a value, no soft-float double on the ESP32.
+struct KahanSum {
+    float sum = 0.0f;
+    float c = 0.0f;
+    void add(float x) {
+        const float y = x - c;
+        const float t = sum + y;
+        c = (t - sum) - y;
+        sum = t;
+    }
+};
 
 float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
@@ -260,17 +277,17 @@ namespace {
 
 // The LEDs' gamma values (0..255 units, unrounded) into work.v, R G B order; returns their sum.
 float gamma_frame(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, Work& work) {
-    float total = 0.0f;
+    KahanSum total;
     float c[3];
     for (int i = 0; i < n_leds; ++i) {
         copy_or_resample(rgb, n_virtual, n_leds, i, c);
         for (int ch = 0; ch < 3; ++ch) {
             const float g = gamma_float(gamma_table, c[ch]);
             work.v[3 * i + ch] = g;
-            total += g;
+            total.add(g);
         }
     }
-    return total;
+    return total.sum;
 }
 
 void to_wire(const Work& work, int n_leds, uint8_t* grb) {
@@ -290,11 +307,12 @@ void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_tabl
     const float bright = brightness > 0.0f ? brightness : 0.0f;
     float total = gamma_frame(rgb, n_virtual, n_leds, gamma_table, work);
     if (brightness < 1.0f) {
-        total = 0.0f;
+        KahanSum dimmed;
         for (int k = 0; k < n; ++k) {
             work.v[k] *= bright;
-            total += work.v[k];
+            dimmed.add(work.v[k]);
         }
+        total = dimmed.sum;
     }
     const float applied = limiter_step(limiter, total, n_leds, dt);
     // limit_float(): the scale without a floor; then the dither, and the budget held
@@ -310,7 +328,7 @@ void finish_bytes(const float* rgb, int n_virtual, int n_leds, const float* gamm
                   Work& work, uint8_t* grb) {
     if (n_virtual <= 0 || n_leds <= 0 || n_leds > kMaxLeds) return;
     const int n = 3 * n_leds;
-    float total = 0.0f;
+    float total = 0.0f;  // whole bytes: exact in float up to 2^24 (kMaxLeds x 3 x 255 is under it)
     gamma_frame(rgb, n_virtual, n_leds, gamma_table, work);
     for (int k = 0; k < n; ++k) {
         work.v[k] = fast_floor(work.v[k] + 0.5f);  // to_bytes: (v ** gamma * 255 + 0.5) truncated

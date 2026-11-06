@@ -17,10 +17,9 @@ namespace prph::wled_types {
 constexpr float TUNED_DT_S = 0.02f;
 }  // namespace prph::wled_types
 
-// ---- light_show (prph_strk/light_show.py): 11 constants
+// ---- light_show (prph_strk/light_show.py): 10 constants
 namespace prph::light_show {
 constexpr int FPS = 50;
-constexpr int WINDOW = 2048;
 // light_show.BANDS: 3 x 2 floats
 inline constexpr float BANDS[3][2] = {
     {20.0f, 150.0f},
@@ -67,7 +66,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 173 constants
+// ---- tempo (prph_strk/tempo.py): 174 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -77,9 +76,11 @@ constexpr float FLUX_FLOOR = 0.08f;
 constexpr float THR_SPAN_S = 0.5f;
 constexpr double THR_SPAN_S_F64 = 0.5;
 constexpr float PEAK_TAU_S = 10.0f;
-constexpr float STRENGTH_MIN_SPAN = 1.0f;
 constexpr float MIN_IOI_S = 0.15f;
 constexpr double MIN_IOI_S_F64 = 0.15;
+constexpr float ONSET_MIN_STRENGTH = 0.3f;
+constexpr float ONSET_GATHER_S = 0.04f;  // = RES_HOP_S + EVENT_SPREAD_S
+constexpr double ONSET_GATHER_S_F64 = 0.04;
 constexpr float WINDOW_S = 8.0f;
 constexpr double WINDOW_S_F64 = 8.0;
 constexpr float RECOMPUTE_S = 0.5f;
@@ -145,7 +146,7 @@ constexpr float W_TEMPO = 0.25f;
 constexpr float W_DENSITY = 0.4f;
 constexpr float W_LOUD = 0.35f;
 constexpr float W_HEAVY = 0.4f;
-constexpr float HEAVY_PERC_FULL = 0.35f;
+constexpr float HEAVY_PERC_FULL = 0.44f;
 constexpr float BREADTH_RISE = 0.6f;
 constexpr float BREADTH_LO_HZ = 100.0f;
 constexpr float BREADTH_FULL = 0.05f;
@@ -272,13 +273,12 @@ inline constexpr float TICK_BANDS[3][2] = {
 };
 }  // namespace prph::tempo
 
-// ---- timbre (prph_strk/timbre.py): 22 constants
+// ---- timbre (prph_strk/timbre.py): 24 constants
 namespace prph::timbre {
 constexpr float HPSS_TIME_S = 0.34f;
 constexpr int HPSS_FREQ_BINS = 17;
+constexpr float HPSS_FLOOR_Q = 0.25f;
 constexpr float HPSS_MAX_HZ = 12000.0f;
-constexpr float HPSS_BANDS_LO_HZ = 55.0f;
-constexpr int HPSS_FREQ_BANDS = 17;
 constexpr float CHROMA_LO_HZ = 55.0f;
 constexpr float CHROMA_HI_HZ = 4200.0f;
 constexpr float PEAK_FLOOR = 0.03f;
@@ -294,6 +294,9 @@ constexpr float LEVEL_POWER = 0.6f;
 constexpr float LEVEL_PEAK_FALL_DB_S = 2.0f;
 constexpr float LEVEL_ATTACK_TAU_S = 0.033453934725889374f;  // = -TUNED_DT_S / math.log(1.0 - 0.45)
 constexpr float LEVEL_RELEASE_TAU_S = 0.1898244316205981f;  // = -TUNED_DT_S / math.log(1.0 - 0.1)
+constexpr float LEVEL_FLOOR_DB = 45.0f;
+constexpr float PULSE_FLOOR_DB = 40.0f;
+constexpr float LEVEL_FLOOR_SPAN_DB = 10.0f;
 constexpr float SILENT = 1e-06f;
 // timbre.NO_CHROMA: tuple of 12 floats
 inline constexpr float NO_CHROMA[12] = {
@@ -302,7 +305,7 @@ inline constexpr float NO_CHROMA[12] = {
 };
 }  // namespace prph::timbre
 
-// ---- harmony (prph_strk/harmony.py): 39 constants
+// ---- harmony (prph_strk/harmony.py): 43 constants
 namespace prph::harmony {
 // harmony.NOTE_NAMES: tuple of 12 strings
 inline constexpr const char* const NOTE_NAMES[12] = {
@@ -320,6 +323,7 @@ inline constexpr const char* const CHORD_PENALTY_keys[3] = {"maj", "min", "dom7"
 inline constexpr float CHORD_PENALTY[3] = {0.0f, 0.0f, 0.03f};
 constexpr float CHORD_HOLD_S = 0.16f;
 constexpr float CHORD_MARGIN = 0.03f;
+constexpr float CHORD_TIE = 1e-06f;
 constexpr float CHORD_FLOOR = 0.55f;
 constexpr float CHORD_FULL = 0.9f;
 constexpr float CHORD_LOST_S = 0.6f;
@@ -327,6 +331,9 @@ constexpr float KEY_TAU_MAX_S = 16.0f;
 constexpr float KEY_TAU_MIN_S = 4.0f;
 constexpr float KEY_FORGET_FROM = 0.04f;
 constexpr float KEY_FORGET_FULL = 0.12f;
+constexpr float KEY_RECENT_S = 4.0f;
+constexpr float KEY_DISAGREE_FROM = 0.05f;
+constexpr float KEY_DISAGREE_FULL = 0.15f;
 constexpr float KEY_PEAK_FALL_S = 100.0f;
 constexpr float KEY_EVERY_S = 0.25f;
 constexpr float KEY_FLOOR = 0.55f;
@@ -414,37 +421,6 @@ constexpr float MEL_PRESENT_HOLD_S = 0.25f;
 constexpr float MEL_PRESENT_RISE_S = 0.05f;
 constexpr float MEL_PRESENT_FADE_S = 0.3f;
 }  // namespace prph::melody
-
-// ---- wide_hits (prph_strk/wide_hits.py): 26 constants
-namespace prph::wide_hits {
-constexpr float WIDE_WINDOW_S = 0.021f;
-constexpr float WIDE_HOP_S = 0.01f;
-constexpr float WIDE_LO_HZ = 40.0f;
-constexpr float WIDE_HI_HZ = 16000.0f;
-constexpr int WIDE_BANDS = 24;
-constexpr float WIDE_BAND_RISE = 0.5f;
-constexpr float WIDE_MASK = 0.01f;
-constexpr float WIDE_MIN_SHARE = 0.45f;
-constexpr float WIDE_MIN_OCTAVES = 4.0f;
-constexpr float WIDE_TOP_HZ = 4000.0f;
-constexpr float WIDE_RATIO = 1.8f;
-constexpr float WIDE_JITTER = 4.0f;
-constexpr float WIDE_FLOOR = 0.02f;
-constexpr float WIDE_SPAN_S = 1.0f;
-constexpr float WIDE_PEAK_TAU_S = 3.0f;
-constexpr float WIDE_MIN_SPAN = 1.0f;
-constexpr float WIDE_MIN_STRENGTH = 0.25f;
-constexpr float WIDE_GAP_S = 0.09f;
-// wide_hits.WIDE_PARTIAL_OCTAVES: tuple of 6 floats
-inline constexpr float WIDE_PARTIAL_OCTAVES[6] = {-2.0f, -1.5f, -1.0f, 1.0f, 1.5f, 2.0f};
-constexpr float WIDE_PARTIAL_REACH_OCT = 0.3333333333333333f;  // = 1.0 / 3.0
-constexpr float WIDE_PARTIAL_SHARE = 0.3f;
-constexpr float WIDE_PARTIAL_CAP = 0.8f;
-constexpr int WIDE_PARTIAL_MIN_BINS = 2;
-constexpr int WIDE_PARTIAL_GAP_BINS = 1;
-constexpr float WIDE_PARTIAL_HI_HZ = 12000.0f;
-constexpr int WIDE_MAX_PARTIALS = 4;
-}  // namespace prph::wide_hits
 
 // ---- events (prph_strk/events.py): 22 constants
 namespace prph::events {

@@ -17,8 +17,7 @@ struct Config {
     float idle_ma_per_led = wled_output::IDLE_MA_PER_LED_DEFAULT;
     float gamma = wled_output::GAMMA_DEFAULT;
     float gain = 1.0f;                // linear, on the float samples (device: MIC_GAIN from prph_mic_curve.h)
-    bool mic_curve = false;           // multiply the three magnitude spectra by prph_mic_curve.h (main, pitch)
-    int timbre_bands = 96;            // the timbre's medians on this many log bands (the profile's TIMBRE_BANDS; 1..128)
+    bool mic_curve = false;           // multiply the bank's readout by prph_mic_curve.h at its bin centres
     // The look has no switches (2026-11-03: Cameron's look is the only one; the drawing and the locked
     // dither always run). What is left is the PC's [wled] settings (tools/esp_profile.py's Profile has the same names);
     // the defaults are config.Wled()'s, the "default" parity variant. The device's RAM escape hatch is the compile-time
@@ -27,7 +26,8 @@ struct Config {
     float brightness = 1.0f;  // 0..1, applied before the dither and the limiter: the only dimmer
     // Device only, OUTSIDE parity (no Python counterpart; off in every parity run): treat the room's noise floor as
     // silence. The mic's gain lifts the quiet room ~27 dB over SILENCE_RMS, so without it the show never sees silence.
-    // Measured per hop against MIC_FLOOR_DB (prph_mic_curve.h); while closed the analysers are fed zeros. See core.h.
+    // Measured per hop on the bank against MIC_FLOOR_DB (prph_mic_curve.h); while closed the analysers read a silent
+    // readout. See core.h.
     bool silence_gate = false;
 };
 

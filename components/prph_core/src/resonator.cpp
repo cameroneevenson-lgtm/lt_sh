@@ -255,6 +255,7 @@ void Resonators::restart() {
         hop_acc_[k] = sub_acc_[k] = 0.0f;
         mag_[k] = 0.0f;
     }
+    for (float& v : raw_pow_) v = 0.0f;
     for (int j = 0; j < kResIfBins; ++j) xc_re_[j] = xc_im_[j] = ifreq_[j] = 0.0f;
     for (int m = 0; m < kResMaxStages; ++m) {
         x_prev_[m] = 0.0f;
@@ -364,11 +365,54 @@ void Resonators::feed(const float* x, size_t n) {
     }
 }
 
+double Resonators::enbw_hz(int k) const {
+    if (k < 0 || k >= n_bins_) return 0.0;
+    const int m = stage_[k];
+    bool dc = false;  // the bin's input: the stage's sample, or on the DC-zero bins its difference
+    for (int s = 0; s < n_seg_[m]; ++s)
+        if (k >= seg_[m][s].lo && k < seg_[m][s].hi) dc = seg_[m][s].dc;
+    // update()'s loop on one bin, fed the (differenced) unit impulse. Once the input has stopped, a and y run on as
+    // a[n+j] = p^j a[n] and y[n+j] = p^j (y[n] + j a[n]), so with rho = |p|^2 the energy still to come is at most
+    // 2 (|y|^2 rho / (1 - rho) + |a|^2 rho (1 + rho) / (1 - rho)^3): the loop stops once that is under 1e-7 of the sum.
+    // Float steps (the loop's own arithmetic), summed in blocks of 256 into a double and tested at each block's end.
+    const float pr = p_re_[k], pi = p_im_[k], g = g_[k];
+    const double dpr = pr, dpi = pi;
+    const double rho = dpr * dpr + dpi * dpi;
+    const double c_y = 2.0 * rho / (1.0 - rho);
+    const double c_a = 2.0 * rho * (1.0 + rho) / ((1.0 - rho) * (1.0 - rho) * (1.0 - rho));
+    float ar = 0.0f, ai = 0.0f, yr = 0.0f, yi = 0.0f;
+    float block = 0.0f;
+    double sum = 0.0;
+    for (long n = 0; n < (1L << 22); ++n) {
+        const float u = n == 0 ? 1.0f : (dc && n == 1 ? -1.0f : 0.0f);
+        const float nar = pr * ar - pi * ai + g * u;
+        const float nai = pr * ai + pi * ar;
+        const float nyr = pr * yr - pi * yi + nar;
+        const float nyi = pr * yi + pi * yr + nai;
+        ar = nar;
+        ai = nai;
+        yr = nyr;
+        yi = nyi;
+        block += yr * yr + yi * yi;
+        if ((n & 255) != 255) continue;
+        sum += static_cast<double>(block);
+        block = 0.0f;
+        const double tail = c_y * static_cast<double>(yr * yr + yi * yi) + c_a * static_cast<double>(ar * ar + ai * ai);
+        if (tail < 1e-7 * sum) break;
+    }
+    sum += static_cast<double>(block);
+    return static_cast<double>(rate_) / std::ldexp(1.0, m) * sum;
+}
+
 void Resonators::read(ResSpectrum& out) {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     for (int k = 0; k < n_bins_; ++k) {
         const int cnt = hop_cnt_[stage_[k]];
-        if (cnt > 0) mag_[k] = rg_[k] * std::sqrt(hop_acc_[k] / static_cast<float>(cnt));
+        if (cnt > 0) {
+            const float pw = hop_acc_[k] / static_cast<float>(cnt);
+            if (k < kResBins) raw_pow_[k] = pw;
+            mag_[k] = rg_[k] * std::sqrt(pw);
+        }
         hop_acc_[k] = 0.0f;
     }
     for (int k = if_lo_; k < if_hi_; ++k) {

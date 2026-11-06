@@ -15,7 +15,6 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "prph/fft.h"
 #include "sdkconfig.h"
 
 namespace lt::bench {
@@ -80,32 +79,6 @@ T* make_internal() {
 
 float* floats(size_t n) { return static_cast<float*>(heap_caps_malloc(n * sizeof(float), kInternal)); }
 
-template <int N>
-void fft_bench(const char* name, const char* work) {
-    using Fft = prph::RealFft<N>;
-    Fft* fft = make_internal<Fft>();
-    float* in = floats(N);
-    float* scratch = floats(Fft::kScratchFloats);
-    float* out = floats(2 * Fft::kBins);
-    float* mag = floats(Fft::kBins);
-    if (fft && in && scratch && out && mag) {
-        for (int i = 0; i < N; ++i) in[i] = rnd() * 2.0f - 1.0f;
-        measure(name, work, [&] {
-            fft->forward(in, scratch, out);
-            for (int k = 0; k < Fft::kBins; ++k) mag[k] = std::sqrt(out[2 * k] * out[2 * k] + out[2 * k + 1] * out[2 * k + 1]);
-            g_sink = mag[N / 8];
-        });
-    } else {
-        ESP_LOGE(TAG, "%s: no memory", name);
-    }
-    if (fft) fft->~Fft();
-    heap_caps_free(fft);
-    heap_caps_free(in);
-    heap_caps_free(scratch);
-    heap_caps_free(out);
-    heap_caps_free(mag);
-}
-
 // Per-column median over a history of `depth` frames x `width` columns (the timbre's harmonic reference).
 void median_history(const char* name, const char* work, const float* hist, int depth, int width, float* out) {
     measure(name, work, [&] {
@@ -154,9 +127,6 @@ void alloc_probe(int slot, unsigned kb) {
 void run() {
     g_core = xPortGetCoreID();
     ESP_LOGI(TAG, "G1b benchmarks on core %d, %d reps each, %lu MHz", g_core, kReps, static_cast<unsigned long>(kCpuMhz));
-
-    fft_bench<1024>("fft1024_mag", "RealFft<1024> + 513 sqrtf magnitudes");
-    fft_bench<2048>("fft2048_mag", "RealFft<2048> + 1025 sqrtf magnitudes");
 
     float* a = floats(1025);
     float* b = floats(1025);

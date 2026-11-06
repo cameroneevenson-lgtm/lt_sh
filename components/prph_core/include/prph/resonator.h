@@ -79,10 +79,10 @@ struct ResBinInfo {
 bool res_bin_info(int rate, int k, ResBinInfo& out);
 
 // A prph_mic_curve.h-style table (n_bands linear multipliers on log bands lo..hi) at the n frequencies hz: in dB against
-// log frequency between the band centres, flat beyond them (build_mic_curve_bins' rule). Run once at init.
+// log frequency between the band centres, flat beyond them. Run once at init.
 void mic_curve_at(const float* curve, int n_bands, float lo_hz, float hi_hz, const float* hz, int n, float* out);
 
-// One read (resonator.Spectrum without the dual path's FFT).
+// One read (resonator.Spectrum).
 struct ResSpectrum {
     float mag[kResBins];
     float ifreq[kResBins];                  // Hz on the IF bins, NaN elsewhere
@@ -108,6 +108,14 @@ public:
     void feed(const float* x, size_t n);
     // The readout of everything fed since the last read (see above); then the flush.
     void read(ResSpectrum& out);
+    // Bin k's (k < kResBins) mean |y|^2 over the latest read, before the scale, the gain and the curve (a bin with no stage
+    // sample in it keeps its last): what Core's silence gate sums. A centred sine of amplitude A reads A^2 / 4.
+    float raw_power(int k) const { return raw_pow_[k]; }
+    // Bin k's equivalent noise bandwidth in Hz: its stage rate times the energy of its impulse response (the differenced
+    // impulse on the DC-zero bins), run on the loop's own float coefficients until the tail is under 1e-7 of the sum. The
+    // response is 1 at the centre, so white noise of two-sided density S per Hz reads raw_power(k) = S x enbw_hz(k). Numeric
+    // (no closed form for the DC-zero bins), a few thousand loop steps per bin: for init, never per hop.
+    double enbw_hz(int k) const;
 
     int rate() const { return rate_; }
     int n_bins() const { return n_bins_; }          // kResBins, and the air bins at 44.1 / 48 kHz
@@ -141,6 +149,7 @@ private:
     float a_re_[kResMaxBins], a_im_[kResMaxBins], y_re_[kResMaxBins], y_im_[kResMaxBins];
     float hop_acc_[kResMaxBins], sub_acc_[kResMaxBins];
     float mag_[kResMaxBins];        // the latest (a bin with no sample in a read keeps it)
+    float raw_pow_[kResBins];       // ... and its mean |y|^2 before rg (the silence gate's)
     // per IF bin
     float rho_p_[kResIfBins];       // 1 + rho
     float rho_m_[kResIfBins];       // 1 - rho

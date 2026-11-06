@@ -15,10 +15,8 @@ namespace prph {
 namespace {
 
 static_assert(kMaxGroove >= kGrooveMaxPlaces, "Features.groove must hold every groove place");
-static_assert(kAnalyzerWindow <= 2 * kBins2048, "the in-place FFTs run in Buffers.fft_out");
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-constexpr int kFeedChunk = 256;  // feed() scales the samples through a stack block of this many floats
 
 // A fresh object in place (no temporary on the stack: some of these are kilobytes). Every type here is trivially
 // destructible or owns nothing, so the old one is simply overwritten.
@@ -34,8 +32,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     const int leds = cfg.n_leds[0] + cfg.n_leds[1];
     if (cfg.analysis_hz < 1 || cfg.analysis_hz > 50 || rate % cfg.analysis_hz != 0 || cfg.draw_fps < cfg.analysis_hz ||
         cfg.draw_fps % cfg.analysis_hz != 0 || cfg.n_virtual < 1 || cfg.n_virtual > kMaxVirtual || cfg.n_leds[0] < 0 ||
-        cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds || cfg.timbre_bands < 1 ||
-        cfg.timbre_bands > kTimbreMaxBands) {
+        cfg.n_leds[1] < 0 || leds < 1 || leds > kMaxLeds) {
         buf_ = nullptr;
         return false;
     }
@@ -47,10 +44,6 @@ bool Core::init(const Config& cfg, Buffers& buf) {
 
     output::make_gamma_table(cfg.gamma, buf_->gamma_table);
     effects::init_tables();
-    if (cfg.mic_curve) {
-        build_mic_curve_bins(MIC_CURVE_BANDS, MIC_BANDS, MIC_BAND_LO_HZ, MIC_BAND_HI_HZ, kAnalyzerWindow, cfg.sample_rate,
-                             curve1024_);
-    }
     // the bank (its design checks the rate); the curve at its bin centres and the gain go into its readout
     if (!bank_.init(rate, nullptr, cfg.gain)) {
         buf_ = nullptr;
@@ -64,17 +57,21 @@ bool Core::init(const Config& cfg, Buffers& buf) {
     }
 
     // The silence gate's floor: MIC_FLOOR_DB is the averaged power per band of a 4096-point Hann spectrum normalised so a
-    // full-scale sine reads 0 dB (tools/mic_calibrate.py band_power_db). Noise reads 4096 / 1024 = 4 times that per bin
-    // of a 1024-point one under the same normalisation (a sine reads the same), so each bin's floor is 4 x its band's.
+    // full-scale sine reads 0 dB (tools/mic_calibrate.py band_power_db, at the device's rate), i.e. per bin of noise
+    // bandwidth 1.5 rate / 4096 Hz. Noise in a bank bin is in proportion to its own bandwidth (Resonators::enbw_hz, the
+    // response being 1 at the centre), so bin k's floor is its band's x enbw_k / (1.5 rate / 4096), in the units
+    // gate_measure sums (4 x raw_power: a sine reads A^2 in both).
     gate_floor_sum_ = 0.0f;
     const float log_span = std::log(MIC_BAND_HI_HZ / MIC_BAND_LO_HZ);
-    for (int k = 0; k < kAnalyzerBins; ++k) {
-        const float hz = static_cast<float>(k) * cfg.sample_rate / static_cast<float>(kAnalyzerWindow);
+    const double cal_bw = 1.5 * static_cast<double>(cfg.sample_rate) / 4096.0;
+    for (int k = 0; k < kResBins; ++k) {
+        const float hz = res_bin_hz(k);
         gate_floor_[k] = 0.0f;
         if (hz < MIC_BAND_LO_HZ || hz >= MIC_BAND_HI_HZ) continue;
         int band = static_cast<int>(std::floor(static_cast<float>(MIC_BANDS) * std::log(hz / MIC_BAND_LO_HZ) / log_span));
         band = band < 0 ? 0 : (band >= MIC_BANDS ? MIC_BANDS - 1 : band);
-        gate_floor_[k] = 4.0f * std::pow(10.0f, MIC_FLOOR_DB[band] / 10.0f);
+        gate_floor_[k] = static_cast<float>(std::pow(10.0, static_cast<double>(MIC_FLOOR_DB[band]) / 10.0) *
+                                            bank_.enbw_hz(k) / cal_bw);
         gate_floor_sum_ += gate_floor_[k];
     }
     restart();
@@ -87,9 +84,8 @@ void Core::restart() {
     const float frame_s = dt_;
 
     analyzer_.init(rate);
-    analyzer_.set_curve(cfg_.mic_curve ? curve1024_ : nullptr);
-    onsets_.init(rate, kAnalyzerWindow);
-    timbre_.init(rate, frame_s, 0, cfg_.timbre_bands, timbre_history_, sizeof timbre_history_ / sizeof(float));
+    onsets_.init(rate);
+    timbre_.init(rate, frame_s, 0, timbre_history_, sizeof timbre_history_ / sizeof(float));
     timbre_out_ = TimbreFrame{};
     kalman_.init();
     tempo_.init(&kalman_);
@@ -104,8 +100,6 @@ void Core::restart() {
     bank_.restart();
     spec_ = ResSpectrum{};
 
-    std::memset(gate_buf_, 0, sizeof gate_buf_);
-    gate_head_ = 0;
     gate_open_ = false;
     gate_quiet_s_ = 0.0f;
     gate_db_ = -std::numeric_limits<float>::infinity();
@@ -128,23 +122,6 @@ void Core::restart() {
     renew(interp_, frame_s, 1.0f / static_cast<float>(cfg_.draw_fps));
 }
 
-// The gained (or, behind a closed gate, zeroed) samples into every analyser's window; the raw samples into the bank.
-// With a clock, `acc` (feed's kFeedStages sums) takes each one's time and `t` is the last clock reading.
-void Core::forward(const float* raw, const float* x, size_t n, int64_t* acc, int64_t& t) {
-    analyzer_.feed(x, n);
-    if (acc != nullptr) {
-        const int64_t now = clock_();
-        acc[kStFeedAnalyzer] += now - t;
-        t = now;
-    }
-    bank_.feed(raw, n);
-    if (acc != nullptr) {
-        const int64_t now = clock_();
-        acc[kStFeedBank] += now - t;
-        t = now;
-    }
-}
-
 // One timed stage: the clock's microseconds since `since` go into the stage's numbers; returns the new reading.
 int64_t Core::lap(Stage s, int64_t since) {
     const int64_t now = clock_();
@@ -157,59 +134,23 @@ int64_t Core::lap(Stage s, int64_t since) {
     return now;
 }
 
+// The raw samples into the bank (the gain and the curve are its readout's; the gate reads its raw powers).
 void Core::feed(const float* samples, size_t n) {
     if (buf_ == nullptr) return;
     const int64_t start = clock_ != nullptr ? clock_() : 0;
-    int64_t t = clock_ != nullptr ? clock_() : 0;
-    int64_t acc[kFeedStages] = {};
-    int64_t* const timed = clock_ != nullptr ? acc : nullptr;
-    float block[kFeedChunk];
-    while (n > 0) {
-        const size_t take = n < static_cast<size_t>(kFeedChunk) ? n : static_cast<size_t>(kFeedChunk);
-        if (cfg_.silence_gate) {
-            for (size_t i = 0; i < take; ++i) {
-                gate_buf_[gate_head_] = samples[i];
-                gate_head_ = (gate_head_ + 1) % kAnalyzerWindow;
-            }
-        }
-        const bool silent = cfg_.silence_gate && !gate_open_;
-        for (size_t i = 0; i < take; ++i) block[i] = silent ? 0.0f : samples[i] * cfg_.gain;
-        if (timed != nullptr) {
-            const int64_t now = clock_();
-            acc[kStFeedCopy] += now - t;
-            t = now;
-        }
-        forward(samples, block, take, timed, t);
-        samples += take;
-        n -= take;
-    }
-    if (timed != nullptr) {  // one record per call: the call's sum in each stage
-        for (int s = 0; s < kFeedStages; ++s) {
-            StageTime& st = profile_.stage[s];
-            st.last = acc[s];
-            if (acc[s] > st.max) st.max = acc[s];
-            st.sum += acc[s];
-            ++st.count;
-        }
+    const int64_t t = clock_ != nullptr ? clock_() : 0;
+    bank_.feed(samples, n);
+    if (clock_ != nullptr) {
+        lap(kStFeedBank, t);
         lap(kStFeedTotal, start);
     }
 }
 
-// The silence gate: the raw window's power over the calibrated bins against the room floor's, in dB.
+// The silence gate: the bank's raw power over the calibrated bins against the room floor's, in dB (after its read).
 void Core::gate_measure() {
-    const float* hann = analyzer_.state().hann;
-    float* frame = buf_->fft_out;  // in place
-    for (int i = 0; i < kAnalyzerWindow; ++i) frame[i] = gate_buf_[(gate_head_ + i) % kAnalyzerWindow] * hann[i];
-    analyzer_.fft().forward(frame, frame, frame);  // the Analyzer's twiddles, the shared scratch
-    float sum_w = 0.0f;
-    for (int i = 0; i < kAnalyzerWindow; ++i) sum_w += hann[i];
-    const float norm = (sum_w / 2.0f) * (sum_w / 2.0f);
     float power = 0.0f;
-    for (int k = 0; k < kAnalyzerBins; ++k) {
-        if (gate_floor_[k] <= 0.0f) continue;
-        const float re = buf_->fft_out[2 * k], im = buf_->fft_out[2 * k + 1];
-        power += (re * re + im * im) / norm;
-    }
+    for (int k = 0; k < kResBins; ++k)
+        if (gate_floor_[k] > 0.0f) power += 4.0f * bank_.raw_power(k);
     gate_db_ = gate_floor_sum_ > 0.0f ? 10.0f * std::log10(power / gate_floor_sum_ + 1e-30f) : 0.0f;
     if (gate_db_ >= kGateOpenDb) {
         gate_open_ = true;
@@ -236,17 +177,12 @@ void Core::analyse(Features& out) {
     const int64_t start = timed ? clock_() : 0;
     int64_t lt = timed ? clock_() : 0;
     if (onsets_.now() >= 2.0f * kRebaseS) rebase_analysis_clock();
-    const bool fed_open = !cfg_.silence_gate || gate_open_;  // the gate as this hop was fed
-    if (cfg_.silence_gate) gate_measure();
-    if (timed) lt = lap(kStGate, lt);
 
-    // WledShow._steps / EspShow.analyse: the Analyzer, then Listener.step on its spectrum
-    const AnalyzerScratch scratch{buf_->fft_out, buf_->fft_out, buf_->fft_out};  // in place
-    analyzer_.step(dt, scratch);
-    const float* spectrum = analyzer_.spectrum();
-    const float rms_db = analyzer_.rms_db();
-    if (timed) lt = lap(kStAnalyzer, lt);
-    bank_.read(spec_);  // the dual path: read every analysis (by the melody, M2; the rest still read the FFTs)
+    // WledShow._steps / EspShow.analyse: the bank's readout, the Analyzer, then Listener.step on the readout
+    bank_.read(spec_);
+    if (timed) lt = lap(kStBankRead, lt);
+    const bool fed_open = !cfg_.silence_gate || gate_open_;  // the gate as it stood when this hop came in
+    if (cfg_.silence_gate) gate_measure();                   // this hop's decision, for the next
     if (!fed_open) {    // behind a closed gate: a silent readout, the bank still running on the room
         for (int k = 0; k < kResBins; ++k) {
             spec_.mag[k] = 0.0f;
@@ -257,25 +193,28 @@ void Core::analyse(Features& out) {
             for (float& v : spec_.sub[s]) v = 0.0f;
         spec_.rms_db = -180.0f;
     }
-    if (timed) lt = lap(kStBankRead, lt);
+    if (timed) lt = lap(kStGate, lt);
+    analyzer_.step(spec_, dt);           // the levels and beat from the readout
+    const float rms_db = spec_.rms_db;   // the gates, Entrance, Rise and Mood
+    if (timed) lt = lap(kStAnalyzer, lt);
 
-    const float onset = onsets_.step(spectrum, dt_d);
+    // the silence gate's open edge (device only): the first hop fed with it open reads real levels against a zeroed history
+    if (fed_open && !prev_fed_open_) events_.drop_history();
+    prev_fed_open_ = fed_open;
+    events_.step(spec_, dt);             // before the onsets: they are its strikes (M4)
+    if (timed) lt = lap(kStEvents, lt);
+    const float onset = onsets_.step(spec_, events_, dt_d);
     if (timed) lt = lap(kStOnsets, lt);
     TimbreFrame& tf = timbre_out_;
-    timbre_.step(spectrum, dt, tf);
+    timbre_.step(spec_, dt, tf);
     if (timed) lt = lap(kStTimbre, lt);
     const bool heard = onset > 0.0f;
     tempo_.step(onset, onsets_.now(), heard, heard ? onsets_.last_time() : 0.0f, heard ? onsets_.rise() : kNaN);
     // the groove is the Kalman clock's, run inside tempo_.step
     if (timed) lt = lap(kStTempo, lt);
-    // the silence gate's open edge (device only): the first hop fed with it open reads real levels against a zeroed history
-    if (fed_open && !prev_fed_open_) events_.drop_history();
-    prev_fed_open_ = fed_open;
-    events_.step(spec_, dt);
-    if (timed) lt = lap(kStEvents, lt);
     tempo_.bar_step(events_, onsets_.now(), dt);   // the bar meter, one frame after the clock, as the Python Listener
     if (timed) lt = lap(kStBar, lt);
-    // colour only: the harmony is told about silence itself rather than the Analyzer's held spectrum
+    // colour only: the harmony is told about silence itself (tempo.py's Listener does the same)
     static const float kNoChroma[12] = {};
     const float* chroma = rms_db >= tempo::LOUD_FLOOR_DB ? tf.chroma_now : kNoChroma;
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
@@ -286,13 +225,13 @@ void Core::analyse(Features& out) {
     for (int i = 0; i < events_.n_events(); ++i)
         if (events_.event(i).ring_s == 0.0f && events_.event(i).strength > strongest) strongest = events_.event(i).strength;
     const float mood = mood_.step(rms_db, onset, tempo_.bpm(), tempo_.confidence(), dt_d, strongest, entrance_.level,
-                                  tf.perc_share, events_.breadth(), rise);
+                                  tf.perc_share, onsets_.breadth(), rise);
     if (timed) lt = lap(kStEntranceMood, lt);
 
     // the melody on the bank's readout
     const Lead lead = melody_.step(spec_, dt);
     if (timed) lt = lap(kStMelody, lt);
-    contrast_.step(spectrum, rms_db, dt);
+    contrast_.step(spec_, dt);
     if (timed) lt = lap(kStContrast, lt);
 
     // the show time of this analysis: k0 / draw_fps (k0 = its first draw) = analyses / analysis_hz, the same double
@@ -356,9 +295,8 @@ void Core::analyse(Features& out) {
 
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
-        "feed analyzer", "feed bank", "feed copy", "feed total", "gate",    "analyzer", "bank read", "onsets",
-        "timbre",        "tempo",     "harmony",   "entrance+mood", "events", "bar",      "melody",    "contrast",
-        "features",      "analyse total"};
+        "feed bank", "feed total", "bank read", "gate",   "analyzer", "onsets",   "timbre",   "tempo",
+        "harmony",   "entrance+mood", "events", "bar",    "melody",   "contrast", "features", "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

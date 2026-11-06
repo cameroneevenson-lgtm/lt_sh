@@ -20,17 +20,6 @@ float fmaxf_(float a, float b) { return a > b ? a : b; }
 float fminf_(float a, float b) { return a < b ? a : b; }
 float clip01(float v) { return fminf_(1.0f, fmaxf_(0.0f, v)); }
 
-// tempo.x_of_hz: low to high, a third of the strip for each of TICK_BANDS and log frequency within it.
-double x_of_hz(double hz) {
-    for (int third = 0; third < 3; ++third) {
-        const double lo = tp::TICK_BANDS[third][0], hi = tp::TICK_BANDS[third][1];
-        if (hz < hi || third == 2) {
-            const double v = (third + std::log((hz > lo ? hz : lo) / lo) / std::log(hi / lo)) / 3.0;
-            return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
-        }
-    }
-    return 1.0;
-}
 
 void sort_small(float* a, int n) {
     for (int i = 1; i < n; ++i) {
@@ -46,6 +35,18 @@ void sort_small(float* a, int n) {
 
 inline int hist_slot(const EventsState& s, int i) { return (s.hist_head + i) % kEventsHistMax; }
 }  // namespace
+
+// tempo.x_of_hz (events.h).
+double x_of_hz(double hz) {
+    for (int third = 0; third < 3; ++third) {
+        const double lo = tp::TICK_BANDS[third][0], hi = tp::TICK_BANDS[third][1];
+        if (hz < hi || third == 2) {
+            const double v = (third + std::log((hz > lo ? hz : lo) / lo) / std::log(hi / lo)) / 3.0;
+            return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+        }
+    }
+    return 1.0;
+}
 
 float event_median(float* values, int n) {
     if (n <= 0) return 0.0f;
@@ -114,9 +115,10 @@ void Events::remove_live(int i) {
     --s.n_live;
 }
 
-void Events::push_event(const Event& e) {
+void Events::push_event(const Event& e, float span_lo) {
     EventsState& s = s_;
     if (s.n_events < kMaxEvents) {
+        s.span_lo[s.n_events] = span_lo;
         s.out[s.n_events++] = e;
     } else {
         ++s.dropped;
@@ -444,7 +446,7 @@ bool Events::fire(int at, const float* mag, int mag_n, const float* thr, float a
     if (e.at < 1.0f / 3.0f && strength > s.kick) s.kick = strength;
     int bands[kEventsBands], n_b = 0;
     for (int b = e.lo; b <= e.hi; ++b) bands[n_b++] = b;
-    push_event(Event{e.at, e.width, strength, e.sharp, flatness_of(mag, mag_n, bands, n_b), age_s, 0.0f});
+    push_event(Event{e.at, e.width, strength, e.sharp, flatness_of(mag, mag_n, bands, n_b), age_s, 0.0f}, s.x_lo[e.lo]);
     return true;
 }
 

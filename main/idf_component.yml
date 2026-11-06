@@ -1,4 +1,2 @@
-# The IDF component manager fetches these into managed_components/ at build time (dependencies.lock pins the exact
-# resolution; both are ignored by git). esp-dsp: the ESP32-tuned complex FFT behind prph's RealFft (every build).
-dependencies:
-  espressif/esp-dsp: "==1.8.2"
+# No managed components since prph_core M6 (one analysis): esp-dsp's FFT is no longer used.
+dependencies: {}

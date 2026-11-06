@@ -7,8 +7,8 @@
 //   each time the show starts (IDLE_SHOW entered):  core.restart()   -- a fresh show, as the Python's `_ears()`: every
 //               analyser, the clocks, the effect state, the dither, the limiter and the interpolator; show time 0
 //   analysis task, per hop of hop() samples (cfg.sample_rate / cfg.analysis_hz: 441 at 50 Hz, 882 at 25 Hz):
-//               core.feed(mic samples as -1..1 floats, n)   -- any chunking; times cfg.gain into the FFT analysers, raw
-//                                                              into the resonator bank (its readout carries the gain)
+//               core.feed(mic samples as -1..1 floats, n)   -- any chunking; raw into the resonator bank (its readout
+//                                                              carries the gain and the mic curve)
 //               core.analyse(f)                             -- one analysis step on what was fed
 //               { lock } core.push(f) { unlock }            -- hand it to the draw side
 //   draw task, per frame:
@@ -16,12 +16,14 @@
 //               n_leds() x 3 bytes in G R B wire order (output 0's pixels first, then output 1's); two buffers let one
 //               transmit while the next is drawn
 //
-// The resonator bank (docs/RESONATOR_PLAN.md, M1: the dual path): Core runs prph::Resonators beside the FFTs, fed in feed()
-// (kStFeedBank) and read once per analysis (kStBankRead) into spectrum(); since M2 the melody reads it (the pitch FFT is
-// gone), since M3b the event detector (events.h) does, every other analyser still its FFT. Behind a closed silence gate its readout is zeroed (mag 0, ifreq NaN, rms_db -180)
-// while the bank keeps running on the room, from the hop after the gate's decision as for the FFTs' zeroed input.
+// The resonator bank (docs/RESONATOR_PLAN.md) is the one analysis: Core runs prph::Resonators, fed in feed() (kStFeedBank)
+// and read once per analysis (kStBankRead) into spectrum(), and every analyser (the Analyzer's levels and beat, the event
+// detector, the onsets (its strikes: the events step before them), the Timbre, the melody, the contrast, and the loudness
+// the gates, Entrance, Rise and Mood read: spec_.rms_db) steps on that readout (M6: the FFTs are gone). Behind a closed
+// silence gate the readout is zeroed (mag 0, ifreq NaN, rms_db -180) while the bank keeps running on the room, from the
+// hop after the gate's decision.
 //
-// Threading: feed and analyse touch only the analysis state (Core's members and Buffers' FFT scratch); push and render
+// Threading: feed and analyse touch only the analysis state (Core's members); push and render
 // touch only the draw state (the interpolator, Buffers' effect state, dither, limiter, rgb). One lock around push and
 // render is all two tasks need. restart() and init() must run with both tasks parked.
 //
@@ -40,12 +42,14 @@
 //    invisible; 240 s is kept from when the 2-minute colour clock (gone 2026-11-03) also had to turn whole.
 //
 // Silence gate (cfg.silence_gate, device only, OUTSIDE parity: the Python has no counterpart and every parity run has it
-// off): the raw (pre-gain) samples are windowed every analysis and their power over the 55 Hz-11 kHz bins is compared with
-// the room floor measured at calibration (MIC_FLOOR_DB, prph_mic_curve.h, scaled to the 1024-point spectrum). The gate opens
+// off): every analysis the bank's raw (pre-gain, pre-curve) power summed over its bins in MIC_BAND_LO_HZ..MIC_BAND_HI_HZ
+// (4 x Resonators::raw_power: a sine of amplitude A reads A^2, as in the calibration's spectrum) is compared with the room
+// floor measured at calibration (MIC_FLOOR_DB, prph_mic_curve.h: per bin of a 4096-point Hann spectrum, whose noise
+// bandwidth is 1.5 rate / 4096 Hz), scaled at init to each bin's own noise bandwidth (Resonators::enbw_hz). The gate opens
 // when the sound stands kGateOpenDb over the floor and closes after kGateHoldS under kGateCloseDb; while it is closed the
-// analysers are fed zeros, so the show sees the digital silence the PC's loopback gives (SILENCE_RMS fires, the levels fade,
-// the mood falls). The decision applies from the next hop on (one hop of latency). It starts closed. Costs one more
-// 1024-point FFT per analysis. Checked on the unit through /status (Core::gate_open, Core::gate_db).
+// analysers read a silent readout, so the show sees the digital silence the PC's loopback gives (SILENCE_RMS fires, the
+// levels fade, the mood falls). The decision applies from the next hop on (one hop of latency). It starts closed. Costs a
+// sum over the bins per analysis. Checked on the unit through /status (Core::gate_open, Core::gate_db).
 // An opening is not a fresh show: the PC's show keeps its analysers through a silent loopback while it is lit (fresh ears
 // only when it is turned on), and so does this. The entrance (and the drop swell it brings) then fires after a
 // pause as the Python's does on the same zeros, one hop later: after about 5 s of pause in steady music, never after a
@@ -84,19 +88,17 @@ constexpr float kGateHoldS = 1.0f;                      // ... once it has staye
 // total is read on its own, so total minus the sum of the stages is what fell outside them (the clock calls themselves, and
 // anything that preempted the task there).
 enum Stage : int {
-    kStFeedAnalyzer,    // feed: Analyzer.feed
     kStFeedBank,        // feed: Resonators.feed (the bank, on the raw samples)
-    kStFeedCopy,        // feed: the gate's ring copy and the gain
     kStFeedTotal,       // feed: the whole call
-    kStGate,            // analyse: the analysis-clock rebase check and the silence gate's FFT
+    kStBankRead,        // analyse: the analysis-clock rebase check and Resonators.read
+    kStGate,            // analyse: the silence gate (its sum over the bank's raw powers) and the readout's zeroing behind it
     kStAnalyzer,        // analyse: Analyzer.step
-    kStBankRead,        // analyse: Resonators.read (and the gate's zeroing of it)
     kStOnsets,
     kStTimbre,
     kStTempo,           // TempoTracker.step
     kStHarmony,
     kStEntranceMood,    // Entrance.step, Rise.step, the strongest strike and Mood.step
-    kStEvents,          // Events.step (the one event detector, on the bank's sub-block readout; steps before the Mood)
+    kStEvents,          // Events.step (the one event detector, on the bank's sub-block readout; steps before the onsets, M4)
     kStBar,             // TempoTracker.bar_step (the bar meter on the hop's strikes, after the events)
     kStMelody,
     kStContrast,
@@ -104,7 +106,7 @@ enum Stage : int {
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
 };
-constexpr int kFeedStages = kStFeedTotal;   // the feed stages summed chunk by chunk (kStFeedAnalyzer .. kStFeedCopy)
+constexpr int kFeedStages = kStFeedTotal;   // the feed stages (kStFeedBank)
 
 struct StageTime {
     int64_t last = 0, max = 0, sum = 0, count = 0;     // the clock's microseconds
@@ -131,14 +133,14 @@ struct Probe {
 
 class Core {
 public:
-    // Builds the tables (curves, gamma) and constructs `buf` in place, then restart(). False (and nothing to run) on a
-    // Config outside what the port carries: analysis_hz 1..50 dividing sample_rate and draw_fps, n_virtual 1..288, the
-    // two outputs 1..360 LEDs together, timbre_bands 1..128.
+    // Builds the tables (the curve, gamma, the gate's floor) and constructs `buf` in place, then restart(). False (and
+    // nothing to run) on a Config outside what the port carries: analysis_hz 1..50 dividing sample_rate and draw_fps,
+    // n_virtual 1..288, the two outputs 1..360 LEDs together, a rate the bank refuses.
     bool init(const Config& cfg, Buffers& buf);
     // A fresh show (the Python's `_ears()`): show time 0, every analyser, clock and draw state as new. Keeps the tables.
     void restart();
 
-    // Samples (-1..1) in any chunking: times cfg.gain into the analysers' windows; .
+    // Samples (-1..1) in any chunking, raw into the bank (the gain is its readout's).
     void feed(const float* samples, size_t n);
     // One analysis step (1 / analysis_hz s) on what was fed; `out` gets its Features (Features.t its show time).
     void analyse(Features& out);
@@ -164,7 +166,7 @@ public:
     int64_t analyses() const { return analyses_; }          // since restart()
     const Config& config() const { return cfg_; }
     const Probe& probe() const { return probe_; }           // the latest analysis's extras
-    // the bank's latest readout (nothing reads it yet); its sub-blocks stay in the bank, valid until the next feed()
+    // the bank's latest readout (zeroed behind a closed gate); its sub-blocks stay in the bank, valid until the next feed()
     const ResSpectrum& spectrum() const { return spec_; }
     const Resonators& bank() const { return bank_; }
     bool gate_open() const { return gate_open_; }
@@ -177,7 +179,6 @@ public:
 
 private:
     void gate_measure();
-    void forward(const float* raw, const float* samples, size_t n, int64_t* acc, int64_t& t);
     int64_t lap(Stage s, int64_t since);
 
     Config cfg_;
@@ -191,7 +192,7 @@ private:
     OnsetDetector onsets_;
     TimbreMeter timbre_;
     TimbreFrame timbre_out_{};
-    float timbre_history_[kTimbreHistFrames * kTimbreMaxBands];
+    float timbre_history_[kTimbreHistFrames * kTimbreBins];
     KalmanClock kalman_;
     TempoTracker tempo_;
     HarmonyTracker harmony_;
@@ -201,16 +202,11 @@ private:
     Melody melody_;
     Events events_;
     Contrast contrast_;
-    Resonators bank_;           // the resonator bank (the dual path: read every analysis; the melody reads it, M2)
+    Resonators bank_;           // the resonator bank: the one analysis, read every analysis
     ResSpectrum spec_{};
 
-    // the mic curve at each spectrum's bins (unity: nullptr); the bank keeps its own in its readout
-    float curve1024_[kAnalyzerBins];
-
     // the silence gate
-    float gate_buf_[kAnalyzerWindow];   // the latest raw samples, a ring
-    int gate_head_ = 0;
-    float gate_floor_[kAnalyzerBins];   // the room floor's power at each bin (0: outside the calibrated bands)
+    float gate_floor_[kResBins];        // the room floor's raw power at each bank bin, 4x (0: outside the calibrated bands)
     float gate_floor_sum_ = 0.0f;
     bool gate_open_ = false;
     bool prev_fed_open_ = true;   // the previous hop was fed with the gate open (events_.drop_history on the edge)

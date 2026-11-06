@@ -10,13 +10,11 @@ namespace prph {
 using namespace tempo;  // generated tempo.* constants
 namespace {
 
-constexpr float kWindow = static_cast<float>(kAnalyzerWindow);
-
-// np.fft.rfftfreq(1024, 1/rate) as a bin range: first bin with freq >= lo, first with freq >= hi (clipped to the bins).
-void bin_range(float rate, float lo_hz, float hi_hz, int* lo, int* hi) {
-    int a = kAnalyzerBins, b = kAnalyzerBins;
-    for (int k = kAnalyzerBins - 1; k >= 0; --k) {
-        const float f = static_cast<float>(k) * rate / kWindow;
+// The bank's centres as a bin range: first bin with centre >= lo, first with centre >= hi (clipped to the bins).
+void bin_range(float lo_hz, float hi_hz, int* lo, int* hi) {
+    int a = kResBins, b = kResBins;
+    for (int k = kResBins - 1; k >= 0; --k) {
+        const float f = res_bin_hz(k);
         if (f >= lo_hz) a = k;
         if (f >= hi_hz) b = k;
     }
@@ -32,13 +30,15 @@ float mean_square(const float* x, int lo, int hi) {
 
 }  // namespace
 
-void Contrast::init(float rate) {
+void Contrast::init(float /*rate: unused since M4*/) {
     s_ = ContrastState{};
-    for (int b = 0; b < kAnalyzerBands; ++b) bin_range(rate, CONTRAST_BANDS[b][0], CONTRAST_BANDS[b][1], &s_.lo[b], &s_.hi[b]);
+    for (int b = 0; b < kAnalyzerBands; ++b) bin_range(CONTRAST_BANDS[b][0], CONTRAST_BANDS[b][1], &s_.lo[b], &s_.hi[b]);
 }
 
-void Contrast::step(const float* spectrum, float rms_db, float dt) {
+void Contrast::step(const ResSpectrum& spec, float dt) {
     ContrastState& s = s_;
+    const float* spectrum = spec.mag;
+    const float rms_db = spec.rms_db;
     if (rms_db < LOUD_FLOOR_DB) {   // silence teaches nothing about the song's level
         const float fade = expf(-dt / CONTRAST_RELEASE_S);
         for (float& v : s.lift) v *= fade;

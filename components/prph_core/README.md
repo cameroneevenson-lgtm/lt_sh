@@ -9,7 +9,7 @@ clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Moo
 table and centroid (`events.cpp`: once at init and once per fired event), and the bar meter's bars-heard test
 (`kalman.cpp` `bar_eligible`: `(now - t0) * bpm / 60` against `BAR_MIN_BARS * k + BAR_BARS_EDGE`, so the time
 difference is exact as in the Python). No allocation after
-`Core::init` (the analysers live in `Core`, the draw state and the FFT scratch in `Buffers`), no ESP-IDF or FreeRTOS
+`Core::init` (the analysers live in `Core`, the draw state in `Buffers`), no ESP-IDF or FreeRTOS
 includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants come from the generated
 `prph_constants.h` and `prph_mic_curve.h`; never edit or retype them.
 
@@ -19,9 +19,10 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   contract of `docs/M3B_PLAN.md`, and `prph::Events`, the one detector of every heard flash: it reads the bank's
   sub-block band powers and replaces the old ticks, wide hits and crash), one header
   per ported module (analyzer, onset, tempo, kalman, mood, events, timbre, harmony, contrast, pitch,
-  effects, inertia, interpolator, output, resonator), `fft.h` (own radix-2 real FFT, 1024 and 2048).
-  `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md): `Core` runs it beside the FFTs and reads it each
-  analysis; the melody (M2) and the event detector (M3b) read it, the rest still read the FFTs (the plan's dual path, M1-M6).
+  effects, inertia, interpolator, output, resonator). There is no FFT (gone at M6, docs/M4_M7_PLAN.md).
+  `resonator` is the multirate resonator bank (docs/RESONATOR_PLAN.md), the one analysis: `Core` feeds it the raw samples,
+  reads it each analysis, and every analyser steps on that readout; the device's silence gate sums its raw bin powers
+  against the calibrated room floor (`core.h`).
   `kalman` is the beat clock with its hybrid EPDA measurement step (the onsets of one beat's window weighed jointly
   against "none is the beat", fixed at 8 candidates a window), with the groove and the bar meter beside it (`BarState`,
   1,424 B: how many tracker beats make a bar and where the one is, from the events' strikes folded on every k of
@@ -38,7 +39,7 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   to `RISE_LIFT x rise` and every heard strike's strength by `RISE_STRIKE x rise` (`rise_energy`, `heard_strength`), and its
   upward crossing of `RISE_HIT` opens a one-shot window for Mood's drop accent.
 - `src/`: library sources (`events.cpp` and `contrast.cpp` among them) plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
-- `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
+- `tests/test_main.cpp`: `prph_tests` (output, `Core`: restart, the clock rebases, the silence gate on the bank);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into
   `build/unit/<module>/`; an older layout's dump is refused, never misread). `test_bar` is the bar meter and the groove on
   its k (`kalman.cpp`) against `tools/unit_vectors/bar.py`.
@@ -47,8 +48,7 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
 One look, Cameron's, as the Python show (2026-11-03: every switch for it is gone on both sides). Always on: the Kalman beat
 clock (the only clock, EPDA association) and the groove, the rainbow, the music's colours, the melody glow, the interlaced
 and sprung drawing, coloured and clear hits (every flash one collapsing Dirichlet kernel from `events.h`, the beat spark), and the locked dither in the output stage. `Config` keeps only the
-installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the timbre bands, the
-silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
+installation's settings (rates, LEDs, current budget, gamma, brightness, the mic curve and gain, the silence gate). The one build switch is `PRPH_GLOW_COLOUR` (default 1): 0 draws the melody glow warm white instead of in the
 picture's colour and saves about 3.9 kB of `Buffers`; lt_sh builds with 1 (since 2026-11-04), as every parity run does.
 
 ## Build and test (local, no CI)

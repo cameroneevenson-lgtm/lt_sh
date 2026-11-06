@@ -52,7 +52,7 @@ struct Limiter {
     float ma_per_led = wled_output::MA_PER_LED_DEFAULT;  // one LED at full white
     float idle_ma_per_led = wled_output::IDLE_MA_PER_LED_DEFAULT;
     float recover_s = wled_output::RECOVER_TAU_S;  // the applied scale climbs back with this time constant
-    float scale = 1.0f;
+    double scale = 1.0;  // the applied scale, carried in double as the Python's (limiter_step's recurrence)
 };
 
 // wled_output.Dither: temporal dither, locked. apply() takes the float frame in 0..255 units, one value per pixel and
@@ -105,6 +105,11 @@ void within_budget(uint8_t* out, const float* v, int n, float max_ma, float ma_p
 // seconds since the last call (the draw period). n_leds <= kMaxLeds; nothing is written beyond that.
 void finish(const float* rgb, int n_virtual, int n_leds, const float* gamma_table, float brightness, Dither& dither,
             Limiter& limiter, float dt, Work& work, uint8_t* grb);
+
+// wled_output._limiter_scale: the scale a frame gets, given the sum of its channel values (0..255 units); updates
+// limiter.scale. The scale this frame needs applies at once; the applied scale climbs back toward 1 with recover_s and
+// never exceeds this frame's own requirement. finish() and finish_bytes() call it; test_output_interp drives it alone.
+float limiter_step(Limiter& limiter, float total, int n_leds, float dt);
 
 // wled_output.limit(to_bytes(rgb, gamma)): the same resample and gamma, rounded to a byte, then limited on the bytes (floor
 // of the scale); no brightness, no dither. The reference the unit vectors dump before the output stage; not the show's path.

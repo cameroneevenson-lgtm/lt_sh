@@ -1,6 +1,6 @@
 // prph_run -- the desktop runner for the parity harness: prph::Core end to end, called the way the firmware calls it.
 //   prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default] [--brightness B] [--mic-curve]
-//            [--bands N] [--n-virtual 144] [--n-leds 288] [--silence-gate] [--seconds S] [--bench] [--profile]
+//            [--n-virtual 144] [--n-leds 288] [--silence-gate] [--seconds S] [--bench] [--profile]
 // INPUT is mono 22.05 kHz audio: 16-bit little-endian PCM (converted x / 32768.0f), or raw float32 with --f32.
 // Writes JSONL (stdout by default) in tools/esp_profile.py's format: one {"k":"a",...} line per analysis with every Features
 // field and the profile's extras (flux, rise, rms_db, density, chroma_now, chord, key, events, melody_pitch, melody_notes;
@@ -181,7 +181,7 @@ bool read_samples(const char* path, bool f32, std::vector<float>& out) {
 int usage() {
     std::fprintf(stderr,
                  "usage: prph_run INPUT [--f32] [--out FILE] [--hz 25|50] [--draw-fps N] [--variant default] "
-                 "[--brightness B] [--mic-curve] [--bands N] [--n-virtual N] [--n-leds N] [--silence-gate] [--seconds S] "
+                 "[--brightness B] [--mic-curve] [--n-virtual N] [--n-leds N] [--silence-gate] [--seconds S] "
                  "[--bench] [--profile]\n");
     return 2;
 }
@@ -217,7 +217,7 @@ void print_profile(const prph::Core& core) {
     }
 }
 
-prph::Core g_core;  // ~100 KB: static, as on the device
+prph::Core g_core;  // ~74 KB: static, as on the device
 
 }  // namespace
 
@@ -250,8 +250,6 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(a, "--mic-curve") == 0) {
             cfg.mic_curve = true;
             cfg.gain = prph::MIC_GAIN;
-        } else if (std::strcmp(a, "--bands") == 0 && more) {
-            cfg.timbre_bands = std::atoi(argv[++i]);
         } else if (std::strcmp(a, "--n-virtual") == 0 && more) {
             cfg.n_virtual = std::atoi(argv[++i]);
         } else if (std::strcmp(a, "--n-leds") == 0 && more) {

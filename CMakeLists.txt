@@ -26,9 +26,8 @@ endif()
 
 project(lt_sh)
 
-# prph_core is vendored and never edited here: its FFT backend is chosen from outside (PUBLIC: main sees the same header).
-# Every lt_sh build runs esp-dsp's FFT (backend 1, main/fft_backend.cpp); main/fft_check.cpp guards it at boot.
+# prph_core is vendored and never edited here. Since prph_core M6 (one analysis) it has no FFT: the resonator bank is the
+# whole analysis, so there is no FFT backend to choose and no esp-dsp.
 # The melody glow is coloured, as on the PC (PRPH_GLOW_COLOUR left at its default; 2026-11-03).
 # PUBLIC for both: sizeof(Buffers), which main allocates, must be the library's.
 idf_component_get_property(lt_sh_prph_lib prph_core COMPONENT_LIB)
-target_compile_definitions(${lt_sh_prph_lib} PUBLIC PRPH_FFT_BACKEND=1)

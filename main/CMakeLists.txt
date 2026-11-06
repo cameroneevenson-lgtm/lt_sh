@@ -1,6 +1,6 @@
 idf_component_register(
     SRCS app_main.cpp settings.cpp heapmark.cpp net.cpp mic.cpp capture.cpp leds.cpp show.cpp http.cpp ota.cpp
-         status.cpp bench.cpp ddp.cpp arbiter.cpp button.cpp hybrid_show.cpp fft_backend.cpp fft_check.cpp
+         status.cpp bench.cpp ddp.cpp arbiter.cpp button.cpp hybrid_show.cpp
          render_check.cpp
     INCLUDE_DIRS .
     LDFRAGMENTS linker.lf
