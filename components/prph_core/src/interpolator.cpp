@@ -64,6 +64,8 @@ bool Interpolator::at(float t, Features& out) {
         r.key_conf = lerp(prev_.key_conf, cur_.key_conf, u);
         r.bar_sure = lerp(prev_.bar_sure, cur_.bar_sure, u);
         r.rise = lerp(prev_.rise, cur_.rise, u);
+        r.key_minor = lerp(prev_.key_minor, cur_.key_minor, u);
+        r.chord_minor = lerp(prev_.chord_minor, cur_.chord_minor, u);
     }
     if (since > 0.0f) {
         // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until

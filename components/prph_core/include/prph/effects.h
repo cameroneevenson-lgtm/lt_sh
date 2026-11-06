@@ -110,12 +110,13 @@ struct EffectState {
     bool have_glow_rgb = false;
     float glow_rgb[kMaxPixels * 3] = {};
 #endif
-    // This frame's flash colour at a pixel is hsv(hit_turn + hit_span * x, HIT_SAT, 1), the chase's own hue. hit_gap /
+    // This frame's flash colour at a pixel is hsv(hit_turn + hit_span * x, HIT_SAT, 1), the chase's own hue (pulled toward
+    // MODE_COOL_HUE by hit_cool, as the chase's is: the mode's shade). hit_gap /
     // hit_tau / hit_last_t: the eased gap between frames carrying a strike and the afterglow it gives.
     float hit_gap = 1.0f, hit_tau = prph::wled_effects::TICK_TAU_S;
     bool have_hit_last = false;
     float hit_last_t = 0.0f;
-    float hit_turn = 0.0f, hit_span = 0.0f;
+    float hit_turn = 0.0f, hit_span = 0.0f, hit_cool = 0.0f;
     float glow_vel = 0.0f;
     float glow_lean = 0.0f;
     float glow_motion = 0.0f;
@@ -127,6 +128,10 @@ struct EffectState {
     float bar_last = 0.0f;
     bool have_bar_turns = false;
     float bar_turns[3] = {0.0f, 0.0f, 0.0f};
+    // Mode shading (wled_effects.shade_by_mode, docs/MODE_SHADING_PLAN.md 1.4): the minor key's and the minor chord's
+    // shades, eased, 0..1.
+    float mode_key = 0.0f;
+    float mode_chord = 0.0f;
 
     // The rate render() is called at ([wled] fps): set before the first frame (the drawing keeps show time, so it reads none).
     int draw_fps = prph::wled_effects::TUNED_FPS;

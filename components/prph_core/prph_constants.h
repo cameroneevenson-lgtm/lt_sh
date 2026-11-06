@@ -305,7 +305,7 @@ inline constexpr float NO_CHROMA[12] = {
 };
 }  // namespace prph::timbre
 
-// ---- harmony (prph_strk/harmony.py): 43 constants
+// ---- harmony (prph_strk/harmony.py): 59 constants
 namespace prph::harmony {
 // harmony.NOTE_NAMES: tuple of 12 strings
 inline constexpr const char* const NOTE_NAMES[12] = {
@@ -354,6 +354,35 @@ constexpr float GATE_CHORD = 0.2f;
 constexpr float FULL_CHORD = 0.7f;
 constexpr float GATE_TONAL = 0.25f;
 constexpr float FULL_TONAL = 0.5f;
+constexpr float MODE_DWELL_S = 0.4f;
+constexpr double MODE_DWELL_S_F64 = 0.4;
+constexpr float MODE_CONF_MIN = 0.5f;
+constexpr double MODE_CONF_MIN_F64 = 0.5;
+constexpr float MODE_ARRIVE_S = 1.0f;
+constexpr double MODE_ARRIVE_S_F64 = 1.0;
+constexpr float MODE_CADENCE = 1.0f;
+constexpr double MODE_CADENCE_F64 = 1.0;
+constexpr float MODE_TAU_S = 12.0f;
+constexpr double MODE_TAU_S_F64 = 12.0;
+constexpr int MODE_LOOP_MAX = 8;
+constexpr float MODE_HEAD = 1.5f;
+constexpr double MODE_HEAD_F64 = 1.5;
+constexpr float MODE_BREAK = 0.5f;
+constexpr double MODE_BREAK_F64 = 0.5;
+constexpr float MODE_BREAK_TAU_S = 30.0f;
+constexpr double MODE_BREAK_TAU_S_F64 = 30.0;
+constexpr float MODE_BREAK_KEEP = 0.3f;
+constexpr double MODE_BREAK_KEEP_F64 = 0.3;
+constexpr float MODE_THR0 = 0.3f;
+constexpr double MODE_THR0_F64 = 0.3;
+constexpr float MODE_THR = 1.2f;
+constexpr double MODE_THR_F64 = 1.2;
+constexpr float MODE_BASE = 0.4f;
+constexpr double MODE_BASE_F64 = 0.4;
+constexpr float MODE_FORGET_S = 2.0f;
+constexpr int MODE_RING = 64;
+constexpr float MODE_TIMER_EPS_S = 1e-05f;
+constexpr double MODE_TIMER_EPS_S_F64 = 1e-05;
 // harmony.CHORD_TONES: dict of 3, keyed by str; parallel arrays in key order
 enum CHORD_TONES_Index : int { CHORD_TONES_maj = 0, CHORD_TONES_min = 1, CHORD_TONES_dom7 = 2, CHORD_TONES_COUNT = 3 };
 inline constexpr const char* const CHORD_TONES_keys[3] = {"maj", "min", "dom7"};
@@ -448,7 +477,7 @@ constexpr float EVENT_FLAT_LO = 0.85f;
 constexpr float EVENT_FLAT_HI = 0.95f;
 }  // namespace prph::events
 
-// ---- wled_effects (prph_strk/wled_effects.py): 111 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 119 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -507,6 +536,14 @@ constexpr float SOUND_BRIGHT = 0.6f;
 constexpr float SOUND_TAU_S = 3.0f;
 constexpr float SPAN_DULL = 0.35f;
 constexpr float SPAN_BRIGHT = 0.6f;
+constexpr float MODE_KEY_HUE = 0.02f;
+constexpr float MODE_KEY_DESAT = 0.08f;
+constexpr float MODE_CHORD_HUE = 0.015f;
+constexpr float MODE_CHORD_DIM = 0.08f;
+constexpr float MODE_COOL_HUE = 0.6666666666666666f;  // = 2.0 / 3.0
+constexpr float MODE_KEY_TAU_S = 1.0f;
+constexpr float MODE_CHORD_TAU_S = 0.1f;
+constexpr float MODE_SETTLE = 0.0001f;
 constexpr float PULSE_DEPTH = 0.65f;
 constexpr float LEVEL_EXPAND_WILD = 3.0f;
 constexpr float PERC_FULL = 0.35f;

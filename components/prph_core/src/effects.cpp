@@ -10,7 +10,7 @@
 //   3. base_hue (the music's colour, on a circular spring), then rainbow_hue
 //   4. drawn_shadows (the shadows' spring and the sprung beat)
 //   5. the pixels: the spectrum chase in its shadows (their depth by the energy), the saturation scale and the brightness
-//      ceiling by the energy
+//      ceiling by the energy, all three shaded by the mode (shade_by_mode: the minor key's and chord's shades eased first)
 //   6. apply_melody_glow (the glow, its ring taken back from beside it, then its light painted over the picture), then
 //      apply_ticks (update_hit_tau, step_dir_hits (the events' strikes and top-ups, the echoes), dir_light:
 //      every flash a Dirichlet kernel, the clock's (beat spark, beat ring) stateless per draw; the dark lobes
@@ -327,10 +327,22 @@ float base_hue(const Features& f, float dt, EffectState& s) {
     return s.springs.hue.step(std::atan2(ty, tx) / kTwoPi, dt);
 }
 
+// wled_effects.shade_by_mode's hue: pulled toward MODE_COOL_HUE by cool x sin(2 pi (MODE_COOL_HUE - hue)) (blue never
+// moves); exactly the hue while cool is 0.
+inline float cooled(float hue, float cool) {
+    return (cool > 0.0f) ? hue + cool * std::sin(kTwoPi * (W::MODE_COOL_HUE - hue)) : hue;
+}
+
+// wled_effects._settle: eased toward the target, and there once within MODE_SETTLE of it.
+inline float settle(float now, float target, float dt, float tau) {
+    now += (target - now) * ease(dt, tau);
+    return (std::fabs(target - now) < W::MODE_SETTLE) ? target : now;
+}
+
 // Pixel i's flash colour, hsv(the chase's hue there, HIT_SAT, 1) (wled_effects.hit_colours). The hue is
-// render()'s own expression, turn + span * x, on the same operands, so it is the chase's to the bit.
+// render()'s own expression, cooled(turn + span * x, cool), on the same operands, so it is the chase's to the bit.
 inline void hit_tint(const EffectState& s, int i, float* out) {
-    hsv_to_rgb(s.hit_turn + s.hit_span * s.x[i], W::HIT_SAT, 1.0f, out[0], out[1], out[2]);
+    hsv_to_rgb(cooled(s.hit_turn + s.hit_span * s.x[i], s.hit_cool), W::HIT_SAT, 1.0f, out[0], out[1], out[2]);
 }
 
 // -- the flashes: Dirichlet kernels ---------------------------------------------------------------------------------------
@@ -944,9 +956,20 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     Gaps gaps;
     make_gaps(ctx, gaps);
     const float span = W::SPAN_DULL + (W::SPAN_BRIGHT - W::SPAN_DULL) * pymin(1.0f, pymax(0.0f, f.centroid));
-    // every flash takes the chase's own hue where it lands (hit_tint)
+    // shade_by_mode: the minor key's and the minor chord's shades eased toward theirs; they pull every hue toward
+    // MODE_COOL_HUE (cool), lower the saturation (the key's) and the ceiling (the chord's)
+    if (dt > 0.0f) {
+        const float key_target = clip01(f.key_minor) * ramp(f.key_conf, W::KEY_COLOUR_FROM, W::KEY_COLOUR_FULL);
+        s.mode_key = settle(s.mode_key, key_target, dt, W::MODE_KEY_TAU_S);
+        s.mode_chord = settle(s.mode_chord, clip01(f.chord_minor), dt, W::MODE_CHORD_TAU_S);
+    }
+    const float cool = W::MODE_KEY_HUE * s.mode_key + W::MODE_CHORD_HUE * s.mode_chord;
+    const float desat = (s.mode_key > 0.0f) ? 1.0f - W::MODE_KEY_DESAT * s.mode_key : 1.0f;
+    const float dim = (s.mode_chord > 0.0f) ? 1.0f - W::MODE_CHORD_DIM * s.mode_chord : 1.0f;
+    // every flash takes the chase's own (shaded) hue where it lands (hit_tint)
     s.hit_turn = turn;
     s.hit_span = span;
+    s.hit_cool = cool;
     const float amp = clip01(pinch_beat);  // the ring's sprung strength, drawn (a kernel) where the beat itself has got to
     const float ring = (amp > 0.0f) ? amp * (W::RING_BASE + W::RING_MOOD * m) : 0.0f;
     constexpr float kCalmDepth = W::SHADOW_CALM_DEPTH, kDepthSpan = 1.0f - W::SHADOW_CALM_DEPTH;
@@ -960,11 +983,11 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
         const float shade_depth = W::SHADOW_DEPTH * (kCalmDepth + kDepthSpan * npclip(energy, 0.0f, 1.0f));
         const float chase = shadows(xi, ctx, gaps, shade_depth);
         float r, g, b;
-        hsv_to_rgb(turn + span * xi, W::CHASE_SAT, level * chase, r, g, b);
-        // the energy's saturation scale (calm = washed toward white) and brightness ceiling
+        hsv_to_rgb(cooled(turn + span * xi, cool), W::CHASE_SAT, level * chase, r, g, b);
+        // the energy's saturation scale (calm = washed toward white) and brightness ceiling, each shaded by the mode
         const float grey = pymax(pymax(r, g), b);
-        const float sk = (W::SAT_CALM + (W::SAT_WILD - W::SAT_CALM) * energy) / W::CHASE_SAT;
-        const float top = W::TOP_CALM + (W::TOP_WILD - W::TOP_CALM) * energy;
+        const float sk = (W::SAT_CALM + (W::SAT_WILD - W::SAT_CALM) * energy) * desat / W::CHASE_SAT;
+        const float top = (W::TOP_CALM + (W::TOP_WILD - W::TOP_CALM) * energy) * dim;
         rgb[3 * i] = (grey + (r - grey) * sk) * top;
         rgb[3 * i + 1] = (grey + (g - grey) * sk) * top;
         rgb[3 * i + 2] = (grey + (b - grey) * sk) * top;

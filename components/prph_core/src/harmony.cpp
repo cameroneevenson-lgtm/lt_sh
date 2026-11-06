@@ -24,6 +24,16 @@ constexpr float kTimerEps = 1e-5f;
 
 int mod12(int x) { return ((x % 12) + 12) % 12; }               // Python's % on a possibly negative int
 
+// _key_of: a settled chord (template index) as the key it is the tonic triad of (0..11 major, 12..23 minor), -1 a seventh
+int key_of(int chord) {
+    const int quality = chord / 12, root = chord % 12;
+    return quality == 0 ? root : (quality == 1 ? 12 + root : -1);
+}
+
+static_assert(HARMONY_MODE_RING == H::MODE_RING, "HARMONY_MODE_RING is harmony::MODE_RING");
+static_assert(HARMONY_MODE_LOOP_MAX == H::MODE_LOOP_MAX, "HARMONY_MODE_LOOP_MAX is harmony::MODE_LOOP_MAX");
+static_assert(2 * H::MODE_LOOP_MAX < H::MODE_RING, "the ring holds two passes of the longest loop");
+
 float norm12(const float* v) {                                   // np.linalg.norm of a 12-vector
     float s = 0.0f;
     for (int i = 0; i < 12; ++i) s += v[i] * v[i];
@@ -45,6 +55,12 @@ ColourTurns colour_turns(const Harmony& h) {
         shift = static_cast<float>(fifths) / 12.0f * ramp(h.chord.confidence, H::GATE_CHORD, H::FULL_CHORD);
     }
     return {static_cast<float>(home) / 12.0f, std::fmin(1.0f, h.key.confidence), shift};
+}
+
+ModeShade mode_shade(const Harmony& h) {
+    const float key_minor = h.key.confidence > 0.0f ? (h.key.mode == 1 ? 1.0f : 0.0f) * h.key.mode_sure : 0.0f;
+    const float chord_minor = h.chord.quality == H::CHORD_TONES_min ? ramp(h.chord.confidence, H::GATE_CHORD, H::FULL_CHORD) : 0.0f;
+    return {std::fmin(1.0f, std::fmax(0.0f, key_minor)), chord_minor};
 }
 
 void HarmonyTracker::init() {
@@ -102,6 +118,29 @@ void HarmonyTracker::reset() {
     peak_ = 0.0f;
     since_key_ = 0.0f;
     silent_t_ = 0.0f;
+    lab_ = -1;
+    lab_t_ = 0.0;
+    lab_c_ = 0.0;
+    settled_ = false;
+    cad_ = false;
+    cad_w_ = 0.0;
+    sig_ = -2;
+    minor_ = -1;
+    decided_ = false;
+    mode_forget();
+}
+
+void HarmonyTracker::mode_forget() {                             // _mode_forget
+    for (int k = 0; k < HARMONY_KEYS; ++k) ev_[k] = 0.0;
+    for (int i = 0; i < HARMONY_MODE_RING; ++i) ring_[i] = -1;
+    n_ = 0;
+    n_conf_ = 0.0;
+    period_ = 0;
+    sec_ = 0;
+    last_cyc_len_ = 0;
+    last_head_ = -1;
+    head_key_ = -1;
+    head_w_ = 0.0;
 }
 
 Harmony HarmonyTracker::step(const float* chroma_now, float tonal, float dt) {
@@ -116,23 +155,25 @@ Harmony HarmonyTracker::step(const float* chroma_now, float tonal, float dt) {
             silent_t_ = H::KEY_RESET_S;
         }
         key_conf_ -= key_conf_ * std::fmin(1.0f, dt / H::KEY_CONF_TAU_S);
-        return publish(tonal);
+        return read_mode(publish(tonal), dt);
     }
     silent_t_ = 0.0f;
     chord(chroma_now, dt);
     age_ += dt;
     const float weight = ramp(tonal, 0.0f, H::FULL_TONAL);      // a non-tonal frame barely counts to the key
-    const float rate = dt / std::fmax(dt, std::fmin(age_, tau_)) * weight;
-    for (int i = 0; i < 12; ++i) avg_[i] += (chroma_now[i] - avg_[i]) * rate;
-    const float rate_recent = dt / std::fmax(dt, std::fmin(age_, H::KEY_RECENT_S)) * weight;
-    for (int i = 0; i < 12; ++i) recent_[i] += (chroma_now[i] - recent_[i]) * rate_recent;
+    if (dt > 0.0f) {                                             // a frame of no time moves neither average (0 / 0 after a reset)
+        const float rate = dt / std::fmax(dt, std::fmin(age_, tau_)) * weight;
+        for (int i = 0; i < 12; ++i) avg_[i] += (chroma_now[i] - avg_[i]) * rate;
+        const float rate_recent = dt / std::fmax(dt, std::fmin(age_, H::KEY_RECENT_S)) * weight;
+        for (int i = 0; i < 12; ++i) recent_[i] += (chroma_now[i] - recent_[i]) * rate_recent;
+    }
     since_key_ += dt;
     if (since_key_ >= H::KEY_EVERY_S - kTimerEps) {
         since_key_ = 0.0f;
         update_key();
     }
     key_conf_ += (key_raw_ - key_conf_) * std::fmin(1.0f, dt / H::KEY_CONF_TAU_S);
-    return publish(tonal);
+    return read_mode(publish(tonal), dt);
 }
 
 void HarmonyTracker::poor(float dt) {
@@ -278,6 +319,138 @@ Harmony HarmonyTracker::publish(float tonal) {
     if (out.chord.root == H::NO_ROOT) return out;
     out.weight = weight;
     return out;
+}
+
+Harmony HarmonyTracker::read_mode(Harmony h, float dt) {        // _mode
+    if (silent_t_ >= H::MODE_FORGET_S - H::MODE_TIMER_EPS_S) mode_forget();
+    const double step = static_cast<double>(dt);
+    for (int k = 0; k < HARMONY_KEYS; ++k) ev_[k] -= ev_[k] * (step / H::MODE_TAU_S_F64);
+    if (period_ == 0) head_w_ -= head_w_ * (step / H::MODE_BREAK_TAU_S_F64);
+    follow_chord(h.chord, step);
+    const int sig = h.key.confidence > 0.0f ? (h.key.mode == 1 ? (h.key.tonic + 3) % 12 : h.key.tonic) : -1;
+    if (sig != sig_) {
+        sig_ = sig;
+        minor_ = -1;
+        decided_ = false;
+    }
+    if (sig < 0) return h;
+    const int mi = 12 + mod12(sig - 3), ma = sig;
+    double e = ev_[mi] - ev_[ma];
+    if (head_key_ == mi) {
+        e += head_w_;
+    } else if (head_key_ == ma) {
+        e -= head_w_;
+    }
+    if (minor_ < 0) {                                           // a new signature: the evidence so far, or the profiles' mode
+        if (std::fabs(e) >= H::MODE_THR0_F64) {
+            minor_ = e > 0.0 ? 1 : 0;
+            decided_ = true;
+        } else {
+            minor_ = h.key.mode;
+        }
+    } else if ((e >= H::MODE_THR_F64 && minor_ == 0) || (e <= -H::MODE_THR_F64 && minor_ == 1)) {
+        minor_ = 1 - minor_;
+        decided_ = true;
+    } else if (!decided_) {                                     // no evidence has decided yet: follow the profiles
+        minor_ = h.key.mode;
+    }
+    const double agree = minor_ == 1 ? e : -e;
+    const double sure =
+        std::fmin(1.0, std::fmax(0.0, H::MODE_BASE_F64 + (1.0 - H::MODE_BASE_F64) * agree / (2.0 * H::MODE_THR_F64)));
+    h.key.tonic = minor_ == 1 ? mod12(sig - 3) : sig;
+    h.key.mode = minor_;
+    h.key.mode_sure = static_cast<float>(sure);
+    return h;
+}
+
+void HarmonyTracker::follow_chord(const HarmonyChord& chord, double step) {    // _follow_chord
+    const int lab = chord.root == H::NO_ROOT ? -1 : chord.quality * 12 + chord.root;
+    if (lab != lab_) {
+        lab_ = lab;
+        lab_t_ = 0.0;
+        lab_c_ = 0.0;
+        settled_ = false;
+        cad_ = false;
+    }
+    if (lab < 0) return;
+    lab_t_ += step;
+    lab_c_ += static_cast<double>(chord.confidence) * step;
+    if (lab_t_ <= 0.0) return;                                  // no time held yet (a dt of 0 on the label's first frame)
+    const double mean = lab_c_ / lab_t_;
+    if (cad_ && lab_t_ >= H::MODE_ARRIVE_S_F64 - H::MODE_TIMER_EPS_S_F64 && mean >= H::MODE_CONF_MIN_F64) {
+        cad_ = false;
+        const int k = key_of(lab);
+        if (k >= 0) ev_[k] += H::MODE_CADENCE_F64 * std::fmin(cad_w_, mean);
+    }
+    if (!settled_ && lab_t_ >= H::MODE_DWELL_S_F64 - H::MODE_TIMER_EPS_S_F64 && mean >= H::MODE_CONF_MIN_F64) {
+        settled_ = true;
+        settle(lab, mean);
+    }
+}
+
+void HarmonyTracker::settle(int lab, double conf) {              // _settle
+    int n = n_;
+    if (n > 0 && at(n - 1) == lab) return;
+    const int prev = n > 0 ? at(n - 1) : -1;
+    const double prev_conf = n > 0 ? n_conf_ : 0.0;
+    ring_[n % HARMONY_MODE_RING] = lab;
+    n += 1;
+    n_ = n;
+    n_conf_ = conf;
+    // V (major or seventh) a fifth above the arrival: a cadence, counted once the arrival has been held
+    cad_ = prev >= 0 && (prev / 12 == 0 || prev / 12 == 2) && mod12(prev % 12 - lab % 12) == 7;
+    cad_w_ = std::fmin(conf, prev_conf);
+    if (period_ > 0 && at(n - 1) != at(n - 1 - period_)) {      // the loop broke: a new section
+        period_ = 0;
+        sec_ = n - 1;
+        for (int k = 0; k < HARMONY_KEYS; ++k) ev_[k] *= H::MODE_BREAK_KEEP_F64;
+        head_key_ = key_of(lab);
+        head_w_ = H::MODE_BREAK_F64;
+    }
+    if (period_ == 0) find_loop(n);
+}
+
+void HarmonyTracker::find_loop(int n) {                          // _find_loop
+    const int lo = n > HARMONY_MODE_RING ? n - HARMONY_MODE_RING : 0;   // the oldest settled chord still kept
+    for (int p = 2; p <= H::MODE_LOOP_MAX; ++p) {
+        if (n < 2 * p) continue;
+        bool periodic = true;
+        for (int k = 1; k <= p && periodic; ++k) periodic = at(n - k) == at(n - k - p);
+        if (!periodic) continue;
+        int h = n - 2 * p;                                      // the periodic run, extended back to where it began
+        while (h - 1 >= lo && at(h - 1) == at(h - 1 + p)) --h;
+        period_ = p;
+        int cyc[HARMONY_MODE_LOOP_MAX];
+        for (int j = 0; j < p; ++j) cyc[j] = at(h + j);
+        const auto in_cyc = [&](int c) {
+            for (int j = 0; j < p; ++j) {
+                if (cyc[j] == c) return true;
+            }
+            return false;
+        };
+        int head = at(h);                                       // the first of its chords since the section began
+        for (int i = sec_ > lo ? sec_ : lo; i <= h; ++i) {
+            if (in_cyc(at(i))) {
+                head = at(i);
+                break;
+            }
+        }
+        bool same = false;                                      // the same loop, re-found at another phase
+        if (last_cyc_len_ == p) {
+            for (int j = 0; j < p && !same; ++j) {
+                bool eq = true;
+                for (int m = 0; m < p && eq; ++m) eq = cyc[(j + m) % p] == last_cyc_[m];
+                same = eq;
+            }
+        }
+        if (same) head = last_head_;
+        for (int j = 0; j < p; ++j) last_cyc_[j] = cyc[j];
+        last_cyc_len_ = p;
+        last_head_ = head;
+        head_key_ = key_of(head);
+        head_w_ = H::MODE_HEAD_F64;
+        return;
+    }
 }
 
 }  // namespace prph

@@ -46,10 +46,14 @@ struct Features {
     // how far the music now stands over the song's own last ~15 s, 0..1 (tempo.Rise, docs/DYNAMIC_CONTRAST_PLAN.md 1.1): a
     // sustained rise lifts the whole strip's energy and every heard strike; 0 = today's show
     float rise = 0.0f;
+    // Mode shading (harmony.mode_shade, docs/MODE_SHADING_PLAN.md 1.1): how far the key, then the chord now sounding, is
+    // believed minor, 0..1 each; 0 and 0 = today's show
+    float key_minor = 0.0f;
+    float chord_minor = 0.0f;
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 28 as
-// of 2026-11-05 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 27;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 30 as
+// of 2026-11-06 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 29;
 
 }  // namespace prph

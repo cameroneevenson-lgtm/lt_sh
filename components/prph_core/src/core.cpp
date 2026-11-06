@@ -267,6 +267,9 @@ void Core::analyse(Features& out) {
     f.key_turn = turns.key_turn;
     f.key_conf = turns.key_conf;
     f.chord_turn = turns.chord_turn;
+    const ModeShade shade = mode_shade(harmony);   // ... and how minor
+    f.key_minor = shade.key_minor;
+    f.chord_minor = shade.chord_minor;
     f.n_groove = kalman_.n_groove();
     for (int i = 0; i < f.n_groove; ++i)
         for (int c = 0; c < 3; ++c) f.groove[i][c] = kalman_.groove()[i][c];
