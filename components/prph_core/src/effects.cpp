@@ -3,7 +3,8 @@
 // The Python is the reference and the order of its state updates is kept exactly, because EffectState is
 // order-sensitive. render() runs, in this order (each line is one Python call; the pixel arithmetic between them is
 // pure, so it is folded into one per-pixel pass):
-//   1. dt, update_surge (the drop's lift, sprung), m; the per-pixel energy is max(m, CONTRAST_LIFT x the lift there)
+//   1. dt, update_surge (the drop's lift, sprung), m; the per-pixel energy is max(max(m, rise_energy), CONTRAST_LIFT x the
+//      lift there)
 //   2. move_shadows: speed (groove / free), the eased chase speed, the drop's freeze-and-snap, the travel and the flow, the
 //      calm sway (only the beat moves them: lines are lights)
 //   3. base_hue (the music's colour, on a circular spring), then rainbow_hue
@@ -279,6 +280,14 @@ float bar_swell(const Features& f) {
     return 1.0f - W::BAR_SWELL_DEPTH * sure * (1.0f - b);
 }
 
+// wled_effects.rise_energy: the energy a rise lifts the whole strip to (docs/DYNAMIC_CONTRAST_PLAN.md 3), RISE_LIFT x rise,
+// 0.0 exactly at rise 0.
+float rise_energy(const Features& f) { return W::RISE_LIFT * clip01(f.rise); }
+
+// wled_effects.heard_strength: the strength a heard strike is drawn at: its own plus RISE_STRIKE x rise (louder music draws
+// brighter hits), clamped to 0..1; exactly the strike's own at rise 0.
+float heard_strength(const Event& e, const Features& f) { return clip01(e.strength + W::RISE_STRIKE * clip01(f.rise)); }
+
 // wled_effects.bar_colour: (key_turn, key_conf, chord_turn) the hue reads (the colour snap): while a bar is confirmed
 // (bar_sure > BAR_SNAP_FROM) the latch takes the live values only on the one (bar_phase fell since the last draw) and holds
 // between; with no confirmed bar the live values, and the latch refreshed every frame so a later confirm starts from the
@@ -417,7 +426,7 @@ void update_hit_tau(const Features& f, EffectState& s) {
 
 // The live hits' rise filters stepped dt on the frame's afterglow (s.hit_tau, one coefficient set for all), those DIR_LIFE_S
 // past their `born` dropped (a top-up moves `born`, so any hit, not only the oldest; the rest keep their order), then this
-// frame's events: a strike (ring_s 0) born where it peaked with TICK_FLOOR + strength, dimmed by the
+// frame's events (each at its heard_strength): a strike (ring_s 0) born where it peaked with TICK_FLOOR + strength, dimmed by the
 // calm favour; a ring top-up tops its live flash up to its strength (dimmed, no floor) and restarts its life, or, its flash
 // gone, is drawn as a strike at that strength; an echo at its own strength, no floor, no dim.
 void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
@@ -443,10 +452,10 @@ void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
     for (int k = 0; k < ne; ++k) {
         const Event& e = f.events[k];
         if (e.ring_s > 0.0f) {
-            const float amount = gain * clip01(e.strength) * dim;
+            const float amount = gain * heard_strength(e, f) * dim;
             if (!top_up(s, e, f.t, amount, gain)) strike(s, e, f.t, amount, tau);
         } else {
-            strike(s, e, f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * clip01(e.strength)) * dim, tau);
+            strike(s, e, f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * heard_strength(e, f)) * dim, tau);
         }
     }
     const int nc = (f.n_echoes < kMaxEvents) ? f.n_echoes : kMaxEvents;
@@ -899,8 +908,10 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     // seconds, the lift springing toward the drop's (decaying) envelope.
     s.surge_raw = pymax(pymax(s.surge_raw * std::exp(-dt / W::SURGE_TAU_S), clip01(f.hit)), clip01(f.entrance));
     s.surge = s.springs.surge.follow(s.surge_raw, dt);
-    // The energy: the song's mood lifted by a drop (m), then, per pixel, by a band standing out from the rest of the song.
+    // The energy: the song's mood lifted by a drop (m), then by the whole music standing out (rise), then, per pixel, by a
+    // band standing out from the rest of the song. `m` stays the mood alone: the shadows' speed and the pulse's depth read it.
     const float m = pymax(smoothstep(f.mood), W::SURGE_LIFT * s.surge);
+    const float lifted = pymax(m, rise_energy(f));
     const Interp3 lift = make_interp3(npclip(f.lift[0], 0.0f, 1.0f), npclip(f.lift[1], 0.0f, 1.0f), npclip(f.lift[2], 0.0f, 1.0f));
     move_shadows(f, m, dt, s);
     const float turn = base_hue(f, dt, s) + rainbow_hue(dt, s);  // the music's colour, pushed round by the rainbow
@@ -942,7 +953,7 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
 
     for (int i = 0; i < n; ++i) {
         const float xi = x[i];
-        const float energy = npmax(m, W::CONTRAST_LIFT * lift.at(xi));
+        const float energy = npmax(lifted, W::CONTRAST_LIFT * lift.at(xi));
         // The spectrum chase, bass on the left third and treble on the right, in its shadows (deeper as the energy rises)
         const float pulse_x = pulse.at(xi);
         const float level = ctx.lv.at(xi) * (1.0f - depth + depth * pulse_x);  // drum-heavy: dip between hits, flare on them

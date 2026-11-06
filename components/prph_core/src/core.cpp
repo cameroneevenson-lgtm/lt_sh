@@ -95,6 +95,7 @@ void Core::restart() {
     tempo_.init(&kalman_);
     harmony_.init();
     renew(entrance_);
+    renew(rise_);
     renew(mood_);
     events_.init(static_cast<int>(rate));
     prev_fed_open_ = !cfg_.silence_gate;
@@ -280,11 +281,12 @@ void Core::analyse(Features& out) {
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
     if (timed) lt = lap(kStHarmony, lt);
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
+    const float rise = rise_.step(rms_db, dt_d);        // the music standing over the song's own last ~15 s
     float strongest = 0.0f;                             // max((e.strength for e in events if e.ring_s == 0.0), default=0.0)
     for (int i = 0; i < events_.n_events(); ++i)
         if (events_.event(i).ring_s == 0.0f && events_.event(i).strength > strongest) strongest = events_.event(i).strength;
     const float mood = mood_.step(rms_db, onset, tempo_.bpm(), tempo_.confidence(), dt_d, strongest, entrance_.level,
-                                  tf.perc_share, events_.breadth());
+                                  tf.perc_share, events_.breadth(), rise);
     if (timed) lt = lap(kStEntranceMood, lt);
 
     // the melody on the bank's readout
@@ -332,6 +334,7 @@ void Core::analyse(Features& out) {
     f.melody_weight = lead.weight;
     f.melody_note = lead.note;
     f.melody_bend = lead.bend;
+    f.rise = rise_.rise;
     out = f;
 
     Probe& p = probe_;

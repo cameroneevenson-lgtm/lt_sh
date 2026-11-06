@@ -43,10 +43,13 @@ struct Features {
     float bar_phase = 0.0f;   // 0..1 within the bar, the one at 0 (runs on between analyses at bpm / bar_beats)
     float bar_beats = 0.0f;   // beats per bar the groove and the bar phase run on: 4 by default, 0 while the tempo is unknown
     float bar_sure = 0.0f;    // how sure the bar is, 0..1 (eased): the swell's depth and the colour snap's gate; 0 = today's show
+    // how far the music now stands over the song's own last ~15 s, 0..1 (tempo.Rise, docs/DYNAMIC_CONTRAST_PLAN.md 1.1): a
+    // sustained rise lifts the whole strip's energy and every heard strike; 0 = today's show
+    float rise = 0.0f;
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 27 as
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 28 as
 // of 2026-11-05 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 26;
+constexpr int kFeatureFieldCount = 27;
 
 }  // namespace prph

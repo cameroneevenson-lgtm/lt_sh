@@ -1,4 +1,5 @@
-// prph::Mood and prph::Entrance -- ports of prph_strk/tempo.py `Mood` and `Entrance` (ESP32 port task 9).
+// prph::Mood, prph::Entrance and prph::Rise -- ports of prph_strk/tempo.py `Mood`, `Entrance` (ESP32 port task 9) and
+// `Rise` (docs/DYNAMIC_CONTRAST_PLAN.md 2).
 // Both take their inputs from the Listener's upstream values (dB level, onset strength, tempo terms); they own no
 // spectrum. State lives in the structs; the Python "deques" are fixed-capacity rings that drop their oldest entry on
 // overflow (never grow, never allocate). The Python is reproduced to the letter; no constant is typed here.
@@ -26,14 +27,17 @@ struct Mood {
     Mood();
 
     // One frame. `hit_strength` NaN means "the onset's" (Python None). Returns the new mood.
+    // `rise` is Rise.rise this frame: its upward crossing of RISE_HIT opens a window for the drop accent.
     float step(float rms_db, float onset_strength, float bpm, float confidence, double dt, float hit_strength,
-               float entrance, float perc_share, float onset_breadth);
+               float entrance, float perc_share, float onset_breadth, float rise);
 
     // Internal state, exposed for the parity test (the Python's underscored fields).
     float peak_db() const { return peak_db_; }
     double now() const { return now_; }
     float breadth() const { return breadth_; }
     double surge_until() const { return surge_until_; }
+    float rise_last() const { return rise_last_; }
+    double rise_until() const { return rise_until_; }
     int onset_count() const { return onset_n_; }
     float onset_weight_sum() const;
     int loud_hist_count() const { return loud_n_; }
@@ -47,6 +51,8 @@ private:
     double now_ = 0.0;
     float breadth_ = 1.0f;
     double surge_until_ = -1.0;
+    float rise_last_ = 0.0f;      // the rise on the frame before, for its upward crossing of RISE_HIT
+    double rise_until_ = -1.0;    // the window a rise's crossing opens for the drop accent; closed by the first one fired
     Stamp onsets_[kOnsetCap] = {};
     int onset_head_ = 0, onset_n_ = 0;
     Stamp loud_hist_[kLoudCap] = {};
@@ -84,6 +90,26 @@ private:
     double now_ = 0.0;
     Stamp recent_[kRecentCap] = {};
     int recent_head_ = 0, recent_n_ = 0;
+};
+
+// How far the music now stands over the song's own last ~15 s, 0..1: two averages of the same level in dB, quick and slow
+// (plain running means until they have heard RISE_FAST_S / RISE_SLOW_S of music); their difference is what a gain change on
+// the whole recording cancels. The age is a double clock, as the Python's float64; the averages are float32.
+struct Rise {
+    float rise = 0.0f;
+
+    // Advance one frame; the new rise (also `rise`).
+    float step(float rms_db, double dt);
+
+    float fast() const;  // NaN until the first heard frame (Python None)
+    float slow() const { return slow_; }
+    double age() const { return age_; }
+
+private:
+    bool has_fast_ = false;
+    float fast_ = 0.0f;
+    float slow_ = 0.0f;
+    double age_ = 0.0;
 };
 
 }  // namespace prph

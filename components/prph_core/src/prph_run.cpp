@@ -122,9 +122,10 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "bar_phase", x.bar_phase);
     put_f(f, "bar_beats", x.bar_beats);
     put_f(f, "bar_sure", x.bar_sure);
+    put_f(f, "rise", x.rise);
     // the extras (esp_profile.EXTRAS)
     put_f(f, "flux", p.flux);
-    put_f(f, "rise", p.rise);
+    put_f(f, "onset_rise", p.rise);
     put_f(f, "rms_db", p.rms_db);
     put_f(f, "density", p.density);
     put_arr(f, "chroma_now", p.chroma_now, 12);

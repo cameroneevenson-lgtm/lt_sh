@@ -4,7 +4,7 @@ Portable C++17 core of the ESP32 port of the WLED show (`docs/ESP32_PORT_PLAN.md
 stays the reference; this is checked against it frame by frame.
 
 Rules: `float` for the signal path. `double` only where a time must follow the Python's float64 to the frame: the
-clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Mood, Entrance: the same
+clocks summed from dt whose window edges fall on frame edges (OnsetDetector, Mood, Entrance, Rise's age: the same
 `now += dt` and the same tests, against the `*_F64` constants), the effects' spark times, and the event detector's band
 table and centroid (`events.cpp`: once at init and once per fired event), and the bar meter's bars-heard test
 (`kalman.cpp` `bar_eligible`: `(now - t0) * bpm / 60` against `BAR_MIN_BARS * k + BAR_BARS_EDGE`, so the time
@@ -33,7 +33,10 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   per pixel), with the beat spark scaled by `Features.phase_sure`
   (the clock's phase confidence), and the bar accent last: the whole strip dimmed by `bar_swell` (a raised cosine each side
   of the one, `1 - BAR_SWELL_DEPTH x bar_sure x (1 - b)`, exactly 1 while `bar_sure` is 0) after `_final`'s division, and
-  the hue's key and chord latched on the one (`bar_colour`) while a bar is confirmed.
+  the hue's key and chord latched on the one (`bar_colour`) while a bar is confirmed. The rise (`mood.h` `Rise`,
+  docs/DYNAMIC_CONTRAST_PLAN.md: the level over the song's own last ~15 s, `Features.rise`) lifts the whole strip's energy
+  to `RISE_LIFT x rise` and every heard strike's strength by `RISE_STRIKE x rise` (`rise_energy`, `heard_strength`), and its
+  upward crossing of `RISE_HIT` opens a one-shot window for Mood's drop accent.
 - `src/`: library sources (`events.cpp` and `contrast.cpp` among them) plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (FFT, output, `Core`: restart, the clock rebases, the silence gate);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into

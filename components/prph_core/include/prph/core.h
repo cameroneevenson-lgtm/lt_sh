@@ -95,7 +95,7 @@ enum Stage : int {
     kStTimbre,
     kStTempo,           // TempoTracker.step
     kStHarmony,
-    kStEntranceMood,    // Entrance.step, the strongest strike and Mood.step
+    kStEntranceMood,    // Entrance.step, Rise.step, the strongest strike and Mood.step
     kStEvents,          // Events.step (the one event detector, on the bank's sub-block readout; steps before the Mood)
     kStBar,             // TempoTracker.bar_step (the bar meter on the hop's strikes, after the events)
     kStMelody,
@@ -196,6 +196,7 @@ private:
     TempoTracker tempo_;
     HarmonyTracker harmony_;
     Entrance entrance_;
+    Rise rise_;
     Mood mood_;
     Melody melody_;
     Events events_;

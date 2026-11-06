@@ -1,4 +1,4 @@
-// Port of prph_strk/tempo.py Mood and Entrance. Statement order follows the Python.
+// Port of prph_strk/tempo.py Mood, Entrance and Rise. Statement order follows the Python.
 #include "prph/mood.h"
 
 #include <cmath>
@@ -25,12 +25,16 @@ float Mood::onset_weight_sum() const {
 }
 
 float Mood::step(float rms_db, float onset_strength, float bpm, float confidence, double dt_d, float hit_strength,
-                 float entrance, float perc_share, float onset_breadth) {
+                 float entrance, float perc_share, float onset_breadth, float rise) {
     const float dt = static_cast<float>(dt_d);
     now_ += dt_d;
     const double now = now_;
     // A jump over the running peak is a surge, even though `loud` (read against that peak) can't show it.
     if (rms_db - peak_db_ > T::SURGE_DB) surge_until_ = now + T::SURGE_HOLD_S_F64;
+    // A sustained rise (Rise) crossing RISE_HIT upward opens a window for the drop accent: the first strike in it fires it
+    // and closes it, so one rise gives one drop. (RISE_HIT_HOLD_S is exact in float32: 0.5.)
+    if (rise >= T::RISE_HIT && T::RISE_HIT > rise_last_) rise_until_ = now + static_cast<double>(T::RISE_HIT_HOLD_S);
+    rise_last_ = rise;
     peak_db_ = maxf(maxf(rms_db, T::LOUD_PEAK_MIN_DB), peak_db_ - T::LOUD_PEAK_FALL_DB_S * dt);
     float raw_loud = minf(1.0f, maxf(0.0f, 1.0f + (rms_db - peak_db_ - T::LOUD_HEADROOM_DB) / T::LOUD_DB_SPAN));
     if (rms_db < T::LOUD_FLOOR_DB) raw_loud = 0.0f;
@@ -81,8 +85,9 @@ float Mood::step(float rms_db, float onset_strength, float bpm, float confidence
     const float struck = std::isnan(hit_strength) ? onset_strength : maxf(onset_strength, hit_strength);
     // loud_n_ >= 1 here: the entry just appended is never older than the span.
     if (struck > T::HIT_ONSET && rms_db > T::HIT_MIN_DB &&
-        (loud - loud_hist_[loud_head_].v > T::HIT_RISE || now <= surge_until_)) {
+        (loud - loud_hist_[loud_head_].v > T::HIT_RISE || now <= surge_until_ || now <= rise_until_)) {
         hit = 1.0f;
+        rise_until_ = -1.0;
     }
     return mood;
 }
@@ -132,6 +137,28 @@ bool Entrance::step(float rms_db, double dt_d) {
         held_ = T::ENTRANCE_HOLD_S_F64;
     }
     return fired;
+}
+
+float Rise::fast() const { return has_fast_ ? fast_ : std::numeric_limits<float>::quiet_NaN(); }
+
+float Rise::step(float rms_db, double dt_d) {
+    const float dt = static_cast<float>(dt_d);
+    if (rms_db < T::LOUD_FLOOR_DB) {  // silence teaches nothing about the song's level
+        rise *= std::exp(-dt / T::RISE_FALL_S);
+        return rise;
+    }
+    if (!has_fast_) {
+        has_fast_ = true;
+        fast_ = slow_ = rms_db;
+    }
+    age_ += dt_d;
+    // both are plain running means at first (the rate's divisor min(tau, age) in double, as the Python's float64 age)
+    fast_ += (rms_db - fast_) * static_cast<float>(std::fmin(1.0, dt_d / std::fmin(static_cast<double>(T::RISE_FAST_S), age_)));
+    slow_ += (rms_db - slow_) * static_cast<float>(std::fmin(1.0, dt_d / std::fmin(static_cast<double>(T::RISE_SLOW_S), age_)));
+    const float target = minf(1.0f, maxf(0.0f, (fast_ - slow_ - T::RISE_FROM_DB) / T::RISE_SPAN_DB));
+    rise += (target - rise) * minf(1.0f, dt / (target > rise ? T::RISE_UP_S : T::RISE_FALL_S));
+    if (rise < 1e-6f) rise = 0.0f;
+    return rise;
 }
 
 }  // namespace prph
