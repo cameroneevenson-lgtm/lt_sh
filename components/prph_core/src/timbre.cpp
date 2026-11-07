@@ -71,6 +71,12 @@ int timbre_hpss_frames(float frame_s) {
     return n < 1 ? 1 : n;
 }
 
+int timbre_low_hold_frames(float frame_s) {
+    // as timbre_hpss_frames: max(1, ceil(LOW_HOLD_S / frame - 1e-9)), the guard widened for the float quotient
+    const int n = static_cast<int>(std::ceil(tb::LOW_HOLD_S / frame_s - 1e-4f));
+    return n < 1 ? 1 : n;
+}
+
 size_t TimbreMeter::history_capacity(int hpss_frames) {
     return static_cast<size_t>(hpss_frames) * static_cast<size_t>(kTimbreBins);
 }
@@ -116,7 +122,13 @@ bool TimbreMeter::init(float rate, float frame_s, int hpss_frames, float* histor
     s.hz_lo = 0;
     while (s.hz_lo < top && f[s.hz_lo] < static_cast<double>(tb::HARMONY_LO_HZ)) ++s.hz_lo;
     s.hz_hi = s.chroma_hi - 1;
+    s.low_hold = timbre_low_hold_frames(frame_s);
+    if (s.low_hold > kTimbreMaxLowHold) return false;                            // low_run saturates at it
+    // the steadiness test's level ratio a frame: LOW_STEP_DB_S x frame_s dB (timbre.TimbreMeter._low_step_ratio)
+    s.low_step_ratio = static_cast<float>(
+        std::pow(10.0, static_cast<double>(tb::LOW_STEP_DB_S) * static_cast<double>(frame_s) / 20.0));
     if (s.hz_lo < 1 || s.hz_hi + 1 >= top || s.hz_hi < s.hz_lo) return false;  // chroma_now reads one bin either side
+    if (s.chroma_lo < 1 || s.chroma_lo >= s.hz_lo) return false;                 // and its low notes' too
     for (int i = 0; i < 12; ++i) {
         const float angle = kTwoPi * static_cast<float>((i * 7) % 12) / 12.0f;
         s.unit[i][0] = std::cos(angle);
@@ -172,19 +184,49 @@ int TimbreMeter::bin_class(const float* ifreq, int k) const {
     return s_.pitch_class[k];
 }
 
-void TimbreMeter::peak_chroma(const float* ifreq, float* out) const {
+void TimbreMeter::peak_chroma(const float* ifreq, float* out) {
     // timbre._peak_chroma: the harmonic part's local maxima in hz_lo .. hz_hi over PEAK_FLOOR of the strongest, each on
-    // the class of its instantaneous frequency, weighted by power, normalised.
-    const TimbreState& s = s_;
+    // the class of its instantaneous frequency, weighted by power; then the held low notes in chroma_lo .. hz_lo - 1
+    // (local maxima over PEAK_FLOOR of the stronger band's strongest, harmonic and steady for low_hold frames) at
+    // LOW_WEIGHT of their power, ramped in by their share; normalised. Moves the low bins' runs (low_run, saturating at
+    // low_hold): step() calls it on every loud frame and resets the runs on a silent one.
+    TimbreState& s = s_;
     const float* h = s.harmonic;
     for (int c = 0; c < 12; ++c) out[c] = 0.0f;
     float top = h[s.hz_lo];
     for (int k = s.hz_lo + 1; k <= s.hz_hi; ++k) top = std::fmax(top, h[k]);
-    if (top <= 0.0f) return;
-    for (int k = s.hz_lo; k <= s.hz_hi; ++k) {
+    float low_top = h[s.chroma_lo];
+    for (int k = s.chroma_lo + 1; k < s.hz_lo; ++k) low_top = std::fmax(low_top, h[k]);
+    const float floor = tb::PEAK_FLOOR * std::fmax(top, low_top);
+    // every low bin's run moves on each loud frame, whether or not anything above HARMONY_LO_HZ peaks
+    for (int k = s.chroma_lo; k < s.hz_lo; ++k) {
         const float b0 = h[k];
-        if (!(b0 > h[k - 1] && b0 >= h[k + 1] && b0 > tb::PEAK_FLOOR * top)) continue;
-        out[bin_class(ifreq, k)] += b0 * b0;
+        const bool held_now = b0 > h[k - 1] && b0 >= h[k + 1] && b0 > floor && s.steady[k];
+        const int run = held_now ? s.low_run[k] + 1 : 0;
+        s.low_run[k] = static_cast<unsigned char>(run < s.low_hold ? run : s.low_hold);
+    }
+    float high = 0.0f;
+    if (top > 0.0f) {
+        for (int k = s.hz_lo; k <= s.hz_hi; ++k) {
+            const float b0 = h[k];
+            if (!(b0 > h[k - 1] && b0 >= h[k + 1] && b0 > tb::PEAK_FLOOR * top)) continue;
+            out[bin_class(ifreq, k)] += b0 * b0;
+        }
+        for (int c = 0; c < 12; ++c) high += out[c];
+    }
+    float under[12] = {};
+    float low_total = 0.0f;
+    bool any = false;
+    for (int k = s.chroma_lo; k < s.hz_lo; ++k) {
+        if (s.low_run[k] < s.low_hold) continue;
+        under[bin_class(ifreq, k)] += h[k] * h[k];
+        any = true;
+    }
+    if (any) {
+        for (int c = 0; c < 12; ++c) low_total += under[c];
+        const float share = low_total / (low_total + high + 1e-18f);
+        const float w = tb::LOW_WEIGHT * clamp01((share - tb::LOW_SHARE_LO) / (tb::LOW_SHARE_HI - tb::LOW_SHARE_LO));
+        for (int c = 0; c < 12; ++c) out[c] += under[c] * w;
     }
     float total = 0.0f;
     for (int c = 0; c < 12; ++c) total += out[c];
@@ -200,6 +242,12 @@ void TimbreMeter::step(const ResSpectrum& spec, float dt, TimbreFrame& out) {
     const int top = s.top;
     const float* mag = spec.mag;
     masks(mag);
+    // the low bins: held (harmonic mask >= LOW_HARMONIC) and steady (level within LOW_STEP_DB_S x frame_s dB of the
+    // last frame's)
+    for (int k = s.chroma_lo; k < s.hz_lo; ++k) {
+        s.steady[k] = s.harmonic[k] >= tb::LOW_HARMONIC && mag[k] <= s.prev_mag[k] * s.low_step_ratio &&
+                      s.prev_mag[k] <= mag[k] * s.low_step_ratio;
+    }
     float energy = 0.0f, h_e = 0.0f, p_e = 0.0f;
     for (int k = 0; k < top; ++k) {
         s.harmonic[k] *= mag[k];
@@ -273,7 +321,11 @@ void TimbreMeter::step(const ResSpectrum& spec, float dt, TimbreFrame& out) {
         const float log_lo = std::log(tb::CENTROID_LO_HZ);
         const float centroid = (centroid_log - log_lo) / (std::log(tb::CENTROID_HI_HZ) - log_lo);
         s.centroid += (centroid - s.centroid) * std::fmin(1.0f, dt / tb::CENTROID_TAU_S);
+    } else {
+        // a silent frame breaks every held low note (peak_chroma moves the runs on a loud one)
+        for (int k = 0; k < kTimbreBins; ++k) s.low_run[k] = 0;
     }
+    std::memcpy(s.prev_mag, mag, static_cast<size_t>(top) * sizeof(float));
 
     float vx = 0.0f, vy = 0.0f, csum = 0.0f;
     for (int c = 0; c < 12; ++c) {

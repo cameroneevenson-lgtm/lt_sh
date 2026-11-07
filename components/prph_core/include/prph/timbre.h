@@ -5,7 +5,10 @@
 // On the resonator bank's readout (ResSpectrum: `mag` and `ifreq` over the kResBins bins, M5): the two medians run on the
 // bins, a bin is percussive only as far as it rose over its own recent floor, a band far under the loudest draws no level
 // or pulse (LEVEL_FLOOR_DB, PULSE_FLOOR_DB), each chroma bin is placed on the class of its instantaneous frequency where it has one (else its centre's), and the
-// centroid weighs each bin by its width in Hz.
+// centroid weighs each bin by its width in Hz. Under HARMONY_LO_HZ chroma_now takes only the held low notes: a low
+// bin's peak counts once it has held, harmonic (LOW_HARMONIC) and steady (its level within LOW_STEP_DB_S x frame_s dB
+// a frame), for LOW_HOLD_S (timbre_low_hold_frames), at LOW_WEIGHT, ramped in by their share of the power
+// (LOW_SHARE_LO .. LOW_SHARE_HI).
 //
 // The harmonic median's history (hpss_frames x kTimbreBins floats) is the caller's: history_capacity() says how many floats
 // to give init(). Nothing allocates; step() touches only the state.
@@ -20,12 +23,15 @@ namespace prph {
 constexpr int kTimbreBins = kResBins;       // 96: the bank's bins the meter reads
 constexpr int kTimbreMaxFrames = 32;        // the harmonic median's history (17 at 50 Hz, 9 at 25 Hz)
 constexpr int kTimbreLevelBands = 3;
+constexpr int kTimbreMaxLowHold = 255;      // the held low notes' runs saturate at low_hold (an unsigned char)
 
 // TimbreMeter's default `level_bands` argument (a default argument, so not in prph_constants.h): bass, mid, treble, Hz.
 inline constexpr float kTimbreLevelBandsHz[kTimbreLevelBands][2] = {{20.0f, 150.0f}, {150.0f, 2000.0f}, {2000.0f, 12000.0f}};
 
 // wled_types.frames_spanning(timbre.HPSS_TIME_S, frame_s): the harmonic median's frame count at this analysis step.
 int timbre_hpss_frames(float frame_s);
+// wled_types.frames_spanning(timbre.LOW_HOLD_S, frame_s): the frames a low note must hold to count in chroma_now.
+int timbre_low_hold_frames(float frame_s);
 
 // One frame's Timbre tuple. `percussive` points into the meter (kTimbreBins floats, valid until the next step()).
 struct TimbreFrame {
@@ -36,7 +42,8 @@ struct TimbreFrame {
     float centroid;
     float levels[kTimbreLevelBands];
     float chroma[12];      // the eased chroma `tonal` is drawn from, chromatic order (C = 0)
-    float chroma_now[12];  // this frame's peak chroma from HARMONY_LO_HZ up, sums to 1 (zeros when silent)
+    float chroma_now[12];  // this frame's peak chroma from HARMONY_LO_HZ up and the held low notes, sums to 1
+                           // (zeros when silent)
 };
 
 struct TimbreState {
@@ -47,7 +54,10 @@ struct TimbreState {
     int level_hi[kTimbreLevelBands];
     int chroma_lo, chroma_hi;            // the key chroma's bins: chroma_lo .. chroma_hi - 1
     signed char pitch_class[kTimbreBins];  // each bin's centre class (where it has no instantaneous frequency)
-    int hz_lo, hz_hi;                    // chroma_now's bins: hz_lo .. hz_hi (inclusive)
+    int hz_lo, hz_hi;                    // chroma_now's bins: hz_lo .. hz_hi (inclusive) ...
+                                         // ... and its held low notes': chroma_lo .. hz_lo - 1
+    int low_hold;                        // timbre_low_hold_frames at this step
+    float low_step_ratio;                // the steadiness test's level ratio a frame (LOW_STEP_DB_S x frame_s dB)
     float log_f[kTimbreBins];            // the centroid's log frequency per bin ...
     float span[kTimbreBins];             // ... and its weight, the bin's width in Hz (resonator.design's span)
     float unit[12][2];                   // each pitch class's place on the circle of fifths
@@ -58,6 +68,10 @@ struct TimbreState {
     float harmonic[kTimbreBins];
     float percussive[kTimbreBins];
     float floor[kTimbreBins];            // each bin's HPSS_FLOOR_Q quantile over the history (at most this frame's)
+    unsigned char steady[kTimbreBins];   // the low bins: harmonic mask >= LOW_HARMONIC, level within the step ratio
+    // the held low notes
+    unsigned char low_run[kTimbreBins];  // frames each low bin has been a steady peak in a row, at most low_hold
+    float prev_mag[kTimbreBins];         // the last frame's mag
     // eased state
     float chroma[12];
     float centroid;
@@ -88,7 +102,7 @@ public:
 private:
     void masks(const float* mag);
     int bin_class(const float* ifreq, int k) const;
-    void peak_chroma(const float* ifreq, float* out) const;
+    void peak_chroma(const float* ifreq, float* out);
     TimbreState s_;
 };
 

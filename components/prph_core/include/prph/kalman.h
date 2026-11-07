@@ -154,6 +154,15 @@ struct KalmanState {
 
     // BarMeter
     BarState bar;
+
+    // tempo.LandingMeter (TempoTracker._landing in the Python; here beside the bar meter, which places the same strikes):
+    // the open beat `land_next` (rebased with theta) and the one after it, the four quarters of each marked when a strike
+    // of LAND_STRENGTH met them; the score, the controls' running rate (land_c < 0: no beat judged yet) and `sure`.
+    float land_sure, land_score, land_c;
+    float land_bpm;                   // LandingMeter._bpm: the BPM of the last frame with a tempo (the jump test)
+    bool land_open;                   // Python LandingMeter.next is not None
+    int land_next;
+    bool land_slot[2][4];
 };
 
 class KalmanClock final : public TempoClock {
@@ -172,6 +181,7 @@ public:
     float bar_phase() const override { return s_.bar.phase; }
     float bar_beats() const override { return s_.bpm > 0.0f ? static_cast<float>(s_.bar.k) : 0.0f; }
     float bar_sure() const override { return s_.bpm > 0.0f ? s_.bar.sure : 0.0f; }
+    float landing() const override { return s_.land_sure; }
 
     // Move every time the clock and the groove hold back by `s` seconds, with TempoTracker::rebase (Core's clock rebase).
     void rebase_time(float s);
@@ -213,6 +223,8 @@ private:
     int bar_choice(float now, float bpm) const;
     void bar_event(BarEvent e);
     void bar_decide(float now, float bpm);
+    void land_reset();
+    void land_step(const float* age_s, const float* strength, int n, float bpm);
 
     KalmanState s_;
 };

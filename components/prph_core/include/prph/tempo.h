@@ -47,7 +47,7 @@ struct TempoClockIn {
 struct TempoClockOut {
     float phase = 0.0f;
     float lock = 1.0f;
-    float phase_sure = 1.0f;          // the clock's own phase confidence (its sigma alone, no lock meter)
+    float phase_sure = 1.0f;          // the clock's own phase confidence (its sigma alone); bar_step scales it by landing()
     float nudge = 0.0f;
     float sigma = 0.0f;
     float trim = 0.0f;
@@ -67,6 +67,8 @@ public:
     virtual float bar_phase() const { return 0.0f; }
     virtual float bar_beats() const { return 0.0f; }
     virtual float bar_sure() const { return 0.0f; }
+    // tempo.LandingMeter.sure, stepped in bar_step on the same strikes: TempoTracker.phase_sure is the clock's own times it.
+    virtual float landing() const { return 1.0f; }
 
 protected:
     ~TempoClock() = default;
@@ -126,8 +128,11 @@ public:
     void step(float onset_strength, float now, bool has_onset_time, float onset_time, float rise_db);
 
     // TempoTracker.bar_step (docs/BAR_ACCENT_PLAN.md 1.3), after Events::step: the hop's strikes (ring_s == 0) go to the
-    // clock's bar meter as (age_s, strength) rows with this frame's recompute flag. `now` is the onset clock's.
+    // clock's bar meter and landing meter as (age_s, strength) rows with this frame's recompute flag, and phase_sure() is
+    // the clock's own times the landing meter's (TempoClock::landing). `now` is the onset clock's.
     void bar_step(const Events& ev, float now, float dt);
+    // ... the same from the strikes as (age_s, strength) rows (what the Events overload builds; test_bar drives this one).
+    void bar_step(const float* age_s, const float* strength, int n, float now, float dt);
     float bar_phase() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_phase() : 0.0f; }
     float bar_beats() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_beats() : 0.0f; }
     float bar_sure() const { return s_.bpm > 0.0f && clock_ != nullptr ? clock_->bar_sure() : 0.0f; }
@@ -140,7 +145,7 @@ public:
     float confidence() const { return s_.confidence; }
     float phase() const { return s_.clock.phase; }
     float lock() const { return s_.clock.lock; }
-    float phase_sure() const { return s_.clock.phase_sure; }
+    float phase_sure() const { return s_.clock.phase_sure; }   // the spark's: the clock's own x landing(), once bar_step ran
     float nudge() const { return s_.clock.nudge; }
     float sigma() const { return s_.clock.sigma; }
     float trim() const { return s_.clock.trim; }

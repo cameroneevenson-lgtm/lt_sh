@@ -66,7 +66,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 174 constants
+// ---- tempo (prph_strk/tempo.py): 183 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -248,6 +248,15 @@ constexpr int BAR_HOLD_TICKS = 4;
 constexpr float BAR_PHASE_MARGIN = 1.2f;
 constexpr float BAR_SURE_RISE_S = 0.5f;
 constexpr float BAR_SURE_FALL_S = 0.3f;
+constexpr float LAND_STRENGTH = 0.5f;
+constexpr float LAND_WINDOW_S = 0.03f;
+constexpr float LAND_LIFT = 0.2f;
+constexpr float LAND_C_BEATS = 16.0f;
+constexpr float LAND_C_MIN = 0.05f;
+constexpr float LAND_C_MAX = 0.8f;
+constexpr float LAND_S_MAX = 2.0f;
+constexpr float LAND_S_LO = -2.0f;
+constexpr float LAND_S_HI = 0.0f;
 // tempo.NO_CHROMA: tuple of 12 floats
 inline constexpr float NO_CHROMA[12] = {
     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -273,7 +282,7 @@ inline constexpr float TICK_BANDS[3][2] = {
 };
 }  // namespace prph::tempo
 
-// ---- timbre (prph_strk/timbre.py): 24 constants
+// ---- timbre (prph_strk/timbre.py): 30 constants
 namespace prph::timbre {
 constexpr float HPSS_TIME_S = 0.34f;
 constexpr int HPSS_FREQ_BINS = 17;
@@ -283,6 +292,12 @@ constexpr float CHROMA_LO_HZ = 55.0f;
 constexpr float CHROMA_HI_HZ = 4200.0f;
 constexpr float PEAK_FLOOR = 0.03f;
 constexpr float HARMONY_LO_HZ = 200.0f;
+constexpr float LOW_HOLD_S = 0.3f;
+constexpr float LOW_HARMONIC = 0.8f;
+constexpr float LOW_STEP_DB_S = 50.0f;
+constexpr float LOW_WEIGHT = 0.7f;
+constexpr float LOW_SHARE_LO = 0.1f;
+constexpr float LOW_SHARE_HI = 0.2f;
 constexpr float CHROMA_TAU_S = 1.5f;
 constexpr float CENTROID_LO_HZ = 150.0f;
 constexpr float CENTROID_HI_HZ = 6000.0f;

@@ -24,6 +24,8 @@ constexpr float kChance = 0.886f;            // LockMeter.value: bias = min(0.95
 constexpr float kBiasMax = 0.95f;
 constexpr float kP11Start = 0.01f;           // KalmanClock: _p = [KF_P0, 0.0, 0.01]
 constexpr float kCatchOff = 1e-3f;           // GrooveMeter: _catch = 0 if _catch < 1e-3
+constexpr float kQuarters = 4.0f;            // LandingMeter: a beat's four quarters (round(at * 4.0)), three of them controls
+constexpr float kControls = 3.0f;
 constexpr float kTwoPi = 6.28318530717958647692f;   // 2 math.pi
 constexpr float kSqrt2Pi = 2.5066283f;               // tempo._SQRT_2PI
 constexpr float kQFloor = 1e-9f;                     // KalmanClock._joint: max(q00, 1e-9), max(q11, 1e-9)
@@ -127,6 +129,64 @@ void KalmanClock::init() {
     s_.bar.k = BAR_K_DEFAULT;
     s_.bar.target_k = BAR_K_DEFAULT;
     s_.g_k = BAR_K_DEFAULT;
+    land_reset();
+}
+
+void KalmanClock::land_reset() {
+    KalmanState& s = s_;
+    s.land_sure = 1.0f;
+    s.land_score = LAND_S_MAX;
+    s.land_c = -1.0f;
+    s.land_bpm = 0.0f;
+    s.land_open = false;
+    s.land_next = 0;
+    for (auto& beat : s.land_slot)
+        for (bool& q : beat) q = false;
+}
+
+// tempo.LandingMeter.step: this frame's strikes placed on the model grid (at = theta - age_s * rate, as the bar meter's),
+// the strong ones marking the quarter of the open beat (or the next) they met; each beat judged once the model is
+// LAND_WINDOW_S past its end, its log-likelihood ratio added to the held score; `sure` the score's smoothstep.
+void KalmanClock::land_step(const float* age_s, const float* strength, int n, float bpm) {
+    KalmanState& s = s_;
+    const float rate = s.rate;
+    if (bpm <= 0.0f || rate <= 0.0f) {
+        land_reset();
+        return;
+    }
+    const float pos = s.theta;
+    const float tol = LAND_WINDOW_S * rate;
+    const bool jumped = s.land_bpm > 0.0f && std::fabs(bpm / s.land_bpm - 1.0f) > CLOCK_JUMP;   // BarMeter's test
+    s.land_bpm = bpm;
+    if (!s.land_open || s.n_events > 0 || jumped) {
+        s.land_open = true;
+        s.land_next = static_cast<int>(std::floor(pos)) + 1;
+        for (auto& beat : s.land_slot)
+            for (bool& q : beat) q = false;
+    }
+    for (int a = 0; a < n; ++a) {
+        if (strength[a] < LAND_STRENGTH) continue;
+        const float x = (s.theta - age_s[a] * rate) * kQuarters;
+        const int q = py_round(x);
+        if (std::fabs(x - static_cast<float>(q)) > kQuarters * tol) continue;
+        const int i = (q - pymod_int(q, 4)) / 4 - s.land_next;   // q // 4 - next
+        if (i >= 0 && i <= 1) s.land_slot[i][pymod_int(q, 4)] = true;
+    }
+    while (pos >= static_cast<float>(s.land_next) + 1.0f + tol) {
+        const bool met = s.land_slot[0][0];
+        const float share = static_cast<float>(s.land_slot[0][1] + s.land_slot[0][2] + s.land_slot[0][3]) / kControls;
+        for (int j = 0; j < 4; ++j) {
+            s.land_slot[0][j] = s.land_slot[1][j];
+            s.land_slot[1][j] = false;
+        }
+        ++s.land_next;
+        s.land_c = s.land_c < 0.0f ? share : s.land_c + (share - s.land_c) / LAND_C_BEATS;
+        const float c = clampf(s.land_c, LAND_C_MIN, LAND_C_MAX);
+        const float llr = met ? std::log((c + LAND_LIFT * (1.0f - c)) / c) : std::log(1.0f - LAND_LIFT);
+        s.land_score = clampf(s.land_score + llr, LAND_S_LO, LAND_S_MAX);
+    }
+    const float x = clampf((s.land_score - LAND_S_LO) / (LAND_S_HI - LAND_S_LO), 0.0f, 1.0f);
+    s.land_sure = x * x * (3.0f - 2.0f * x);
 }
 
 void KalmanClock::step(const TempoClockIn& in, TempoClockOut& out) {
@@ -390,6 +450,7 @@ void KalmanClock::rebase() {
     // Kept within one kBarBaseWrap of 0 by whole bars of every k (BarState): nothing read out changes.
     s.bar.base -= k;
     if (s.bar.base <= -kBarBaseWrap) s.bar.base += kBarBaseWrap;
+    s.land_next -= static_cast<int>(k);   // LandingMeter's open beat is on the same grid
 }
 
 void KalmanClock::clock_step(const TempoClockIn& in) {
@@ -889,6 +950,7 @@ void KalmanClock::bar_decide(float now, float bpm) {
 // age_s * rate, the Python Listener's formula with this clock's rebased position and rate), the fold, the tick's decisions,
 // bar_sure and the shown bar.
 void KalmanClock::bar_step(const float* age_s, const float* strength, int n, float bpm, float now, float dt, bool tick) {
+    land_step(age_s, strength, n, bpm);
     KalmanState& s = s_;
     BarState& b = s.bar;
     b.n_events = 0;

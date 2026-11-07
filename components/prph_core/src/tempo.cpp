@@ -171,7 +171,14 @@ void TempoTracker::bar_step(const Events& ev, float now, float dt) {
         age[n] = e.age_s;
         strength[n++] = e.strength;
     }
-    if (clock_ != nullptr) clock_->bar_step(age, strength, n, s_.bpm, now, dt, s_.recomputed);
+    bar_step(age, strength, n, now, dt);
+}
+
+void TempoTracker::bar_step(const float* age, const float* strength, int n, float now, float dt) {
+    if (clock_ != nullptr) {
+        clock_->bar_step(age, strength, n, s_.bpm, now, dt, s_.recomputed);
+        s_.clock.phase_sure *= clock_->landing();   // self.phase_sure = clock.phase_sure * landing.step(...)
+    }
 }
 
 void TempoTracker::forget_if_unsure() {
