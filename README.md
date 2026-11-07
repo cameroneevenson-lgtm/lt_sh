@@ -12,7 +12,7 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
   WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
   is idle and `idle_show` is on.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `ef1f7e2`, 2026-11-06: one analysis, the resonator bank; mode shading, landing meter, low chords).
+Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `1e353ee`, 2026-11-07: one analysis, the resonator bank; mode shading, landing meter, low chords, tempo floor 67).
 The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
@@ -164,7 +164,7 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
 
 **prph_core `1b1e4e1` (2026-11-03, builds clean, no device test yet):** ticks are Dirichlet kernels with converging rings and a beat spark (`Features.lock`, `kFeatureFieldCount` 26; `EffectState` +1.3 KB inside the heap-allocated `Buffers`), and the Kalman clock's measurement step is EPDA. Hybrid app 634,784 B, DRAM 165,528 used / 15,208 free, IRAM 18,369 free.
 
-**Last good (2026-11-06, landing meter + low chords): `dist/lt_sh_f392290657_hybrid.bin`** (627,616 B, prph_core `ef1f7e2`: the spark's confidence falls when the clock's beats stop landing; held low notes under 200 Hz join the chord reading; the image it replaced: `dist/lt_sh_f89c74c3fc_hybrid.bin`), flashed over `/ota`, valid, `render_check` ok (max |diff| 1.8e-07, the loud draw 3.6 ms), heap 92.3 K free / 87.5 K minimum after boot.
+**Last good (2026-11-07, tempo floor 67): `dist/lt_sh_d23128be42_hybrid.bin`** (627,616 B, prph_core `1e353ee`: `BPM_MIN` 70 -> 67; the image it replaced: `dist/lt_sh_f392290657_hybrid.bin`, landing meter + low chords on prph_core `ef1f7e2`), flashed over `/ota`, valid, `render_check` ok (max |diff| 1.8e-07, the loud draw 3.6 ms), heap 92.5 K free / 92.1 K minimum just after boot.
 
 Before that, last good (2026-11-06, mode shading): `dist/lt_sh_f89c74c3fc_hybrid.bin` (625,696 B, prph_core `e71a407`: mode shading at the subtle strength and the mode reader; the image it replaced: `dist/lt_sh_a2385eb804_hybrid.bin`), flashed over `/ota`, valid, `render_check` ok (max |diff| 1.8e-07, the loud draw 3.6 ms), heap 92.9 K free / 87.9 K minimum after boot. The device draw cost with a minor key sounding is not measured yet (it needs music in the room; host `prph_run --bench` +2.6 us/draw on a mostly-minor vector).
 
