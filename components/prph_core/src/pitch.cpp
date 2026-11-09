@@ -258,6 +258,11 @@ Lead Melody::step(const ResSpectrum& spec, float dt) {
     if (s_.has_last && s_.has_rest && s_.has_note_centre) {
         out.note = fold(s_.rest - s_.note_centre);
         out.bend = std::fmin(mel::MEL_BEND_RANGE, std::fmax(-mel::MEL_BEND_RANGE, s_.last - s_.rest));
+        out.sustain = step_hold(held, dt);
+        out.vibrato = step_vibrato(held, out.bend, dt);
+    } else {
+        reset_hold();
+        reset_vibrato();
     }
     s_.lead = out;
     return out;
@@ -280,6 +285,94 @@ void Melody::new_note(float start) {
     s_.rest = start;
     s_.has_rest = true;
     s_.since_note = 0.0f;
+    reset_hold();
+    reset_vibrato();
+}
+
+void Melody::reset_hold() {
+    s_.hold_s = 0.0f;
+    s_.has_hold_level = s_.has_level_ease = false;
+    s_.hold_level = s_.level_ease = 0.0f;
+}
+
+void Melody::reset_vibrato() {
+    s_.vib_hp = s_.vib_ms = 0.0f;
+    for (int k = 0; k < kVibRates; ++k) s_.vib_re[k] = s_.vib_im[k] = 0.0f;
+    s_.vib_on_s = s_.vibrato = s_.vib_rate = s_.vib_depth = 0.0f;
+}
+
+// Melody._step_hold: the bloom's reading, ramp(hold_s, BLOOM_FROM_S, BLOOM_FULL_S) while the held note stands steady in
+// pitch (BLOOM_STEADY_ST of its rest) and level (BLOOM_LEVEL_DB of where the hold began).
+float Melody::step_hold(bool held, float dt) {
+    if (!s_.has_pitch || s_.n_levels == 0) {
+        reset_hold();
+        return 0.0f;
+    }
+    const float level = s_.levels[s_.n_levels - 1];
+    if (!s_.has_level_ease) {
+        s_.level_ease = level;
+        s_.has_level_ease = true;
+    } else {
+        s_.level_ease += (level - s_.level_ease) * ease(dt, mel::BLOOM_LEVEL_S);
+    }
+    if (!s_.has_hold_level) {
+        s_.hold_level = s_.level_ease;
+        s_.has_hold_level = true;
+    }
+    const bool steady = held && std::fabs(s_.last - s_.rest) <= mel::BLOOM_STEADY_ST &&
+                        std::fabs(s_.level_ease - s_.hold_level) <= mel::BLOOM_LEVEL_DB;
+    if (steady) {
+        s_.hold_s += dt;
+    } else {
+        s_.hold_s = 0.0f;
+        s_.hold_level = s_.level_ease;  // re-arms where the level stands now
+    }
+    return std::fmin(1.0f, std::fmax(0.0f, (s_.hold_s - mel::BLOOM_FROM_S) / (mel::BLOOM_FULL_S - mel::BLOOM_FROM_S)));
+}
+
+// Melody._step_vibrato: five lock-ins on the bend's fast part; the best one's depth (peak cents, 2|z|) ramped
+// VIB_MIN_CENTS..VIB_FULL_CENTS, 0 past VIB_MAX_CENTS or under VIB_PURITY of the fast part's RMS, shown after VIB_ON_S, eased up over VIB_RISE_S and down over VIB_FALL_S.
+float Melody::step_vibrato(bool held, float bend, float dt) {
+    if (dt != s_.rot_dt) {  // the rotations follow dt alone: made once for the frame step in use
+        s_.rot_dt = dt;
+        s_.rot_decay = std::exp(-dt / mel::VIB_TAU_S);
+        for (int k = 0; k < kVibRates; ++k) {
+            const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(mel::VIB_RATES_HZ[k]) * static_cast<double>(dt);
+            s_.rot_cos[k] = static_cast<float>(std::cos(a));
+            s_.rot_sin[k] = static_cast<float>(std::sin(a));
+        }
+    }
+    const float decay = s_.rot_decay, gain = 1.0f - decay;
+    float ac = 0.0f;
+    if (held) {
+        s_.vib_hp += (bend - s_.vib_hp) * ease(dt, mel::VIB_HP_S);
+        ac = (bend - s_.vib_hp) * 100.0f;
+    }
+    s_.vib_ms = s_.vib_ms * decay + ac * ac * gain;
+    float best = 0.0f, best_hz = 0.0f;
+    for (int k = 0; k < kVibRates; ++k) {
+        const float re = s_.vib_re[k] * decay, im = s_.vib_im[k] * decay;
+        const float nr = re * s_.rot_cos[k] - im * s_.rot_sin[k] + ac * gain;
+        const float ni = re * s_.rot_sin[k] + im * s_.rot_cos[k];
+        s_.vib_re[k] = nr;
+        s_.vib_im[k] = ni;
+        const float depth = 2.0f * std::sqrt(nr * nr + ni * ni);
+        if (depth > best) {
+            best = depth;
+            best_hz = mel::VIB_RATES_HZ[k];
+        }
+    }
+    s_.vib_rate = best_hz;
+    s_.vib_depth = best;
+    float raw = 0.0f;
+    if (held && best <= mel::VIB_MAX_CENTS && best * best >= 2.0f * mel::VIB_PURITY * mel::VIB_PURITY * s_.vib_ms) {
+        raw = std::fmin(1.0f, std::fmax(0.0f, (best - mel::VIB_MIN_CENTS) / (mel::VIB_FULL_CENTS - mel::VIB_MIN_CENTS)));
+    }
+    s_.vib_on_s = raw > 0.0f ? s_.vib_on_s + dt : 0.0f;
+    const float target = (s_.vib_on_s + 0.25f * dt >= mel::VIB_ON_S) ? raw : 0.0f;
+    const float tau = target > s_.vibrato ? mel::VIB_RISE_S : mel::VIB_FALL_S;
+    s_.vibrato += (target - s_.vibrato) * ease(dt, tau);
+    return s_.vibrato;
 }
 
 }  // namespace prph

@@ -23,6 +23,8 @@ struct Lead {           // melody.Lead (less present: PC-only)
     float note = 0.0f;
     float bend = 0.0f;
     float weight = 0.0f;
+    float vibrato = 0.0f;   // the held note's vibrato and sustain, 0..1 (docs/GLOW_TAIL_LANDING_PLAN.md 1.1; 0 until
+    float sustain = 0.0f;   // workstream B reads them)
 };
 
 constexpr int kMelPartials = static_cast<int>(sizeof(melody::MEL_PARTIALS) / sizeof(melody::MEL_PARTIALS[0]));
@@ -38,6 +40,7 @@ constexpr int max_sub() {
 // the candidates scored under the range (never chosen): max(MEL_SUB) semitones of the grid below its first point
 constexpr int kMelBelow = max_sub() * melody::MEL_GRID;
 constexpr int kMelMaxScored = kMelBelow + kMelMaxCandidates;
+constexpr int kVibRates = static_cast<int>(sizeof(melody::VIB_RATES_HZ) / sizeof(melody::VIB_RATES_HZ[0]));
 constexpr int kMelMaxRun = 16;      // capacity of the run / recent rings: frames_spanning(MEL_STEADY_S) at 100 Hz and up
 
 struct MelodyState {
@@ -70,6 +73,17 @@ struct MelodyState {
     int notes;
     Lead lead;
     bool ok;                            // the grid fits kMelMaxCandidates (test_pitch checks it)
+    // The bloom's hold (Melody._step_hold) and the shimmer's lock-ins (Melody._step_vibrato), docs/GLOW_TAIL_LANDING_PLAN.md
+    float hold_s;                       // seconds the note now held has stood steady
+    bool has_hold_level, has_level_ease;
+    float hold_level, level_ease;       // the score (dB) where the hold began, and eased over BLOOM_LEVEL_S
+    float vib_hp;                       // the bend's slow part, semitones
+    float vib_ms;                       // the fast part's mean square (cents^2), eased over VIB_TAU_S
+    float vib_re[kVibRates], vib_im[kVibRates];     // the lock-ins' z
+    float vib_on_s, vibrato;
+    float vib_rate, vib_depth;          // the best lock-in's rate (Hz) and depth (cents) this frame
+    float rot_dt;                       // the dt the rotations below were made for (0: none yet)
+    float rot_decay, rot_cos[kVibRates], rot_sin[kVibRates];
 };
 
 class Melody {
@@ -79,6 +93,9 @@ public:
     const Lead& lead() const { return s_.lead; }
     float pitch() const;                // MIDI, or NaN
     float rival() const { return s_.rival; }
+    float vib_rate() const { return s_.vib_rate; }
+    float vib_depth() const { return s_.vib_depth; }
+    float hold_s() const { return s_.hold_s; }
     int notes() const { return s_.notes; }
     bool ok() const { return s_.ok; }
     const MelodyState& state() const { return s_; }
@@ -91,6 +108,10 @@ private:
     int octave(int at, int semitones) const;
     static float fold(float apart);
     void new_note(float start);
+    void reset_hold();
+    void reset_vibrato();
+    float step_hold(bool held, float dt);
+    float step_vibrato(bool held, float bend, float dt);
     MelodyState s_;
 };
 

@@ -91,8 +91,11 @@ void Core::restart() {
     tempo_.init(&kalman_);
     harmony_.init();
     renew(entrance_);
+    renew(tail_);
+    renew(song_end_);
     renew(rise_);
     renew(mood_);
+    renew(sections_);
     events_.init(static_cast<int>(rate));
     prev_fed_open_ = !cfg_.silence_gate;
     melody_.init(frame_s);
@@ -220,6 +223,8 @@ void Core::analyse(Features& out) {
     const Harmony harmony = harmony_.step(chroma, tf.tonal, dt);
     if (timed) lt = lap(kStHarmony, lt);
     if (entrance_.step(rms_db, dt_d)) mood_.hit = 1.0f;  // whatever the onsets made of it
+    const float tail = tail_.step(spec_, dt);           // the recording's reverb (GLOW_TAIL_LANDING_PLAN 1.5's order) ...
+    const float landing = song_end_.step(rms_db, dt_d); // ... and the soft landing after the song ends
     const float rise = rise_.step(rms_db, dt_d);        // the music standing over the song's own last ~15 s
     float strongest = 0.0f;                             // max((e.strength for e in events if e.ring_s == 0.0), default=0.0)
     for (int i = 0; i < events_.n_events(); ++i)
@@ -233,6 +238,10 @@ void Core::analyse(Features& out) {
     if (timed) lt = lap(kStMelody, lt);
     contrast_.step(spec_, dt);
     if (timed) lt = lap(kStContrast, lt);
+    // the section memory last: it reads this hop's harmony and bar (tempo.py's Listener steps it after the mood)
+    const SectionRecall section = sections_.step(harmony, rms_db, tf.centroid, tempo_.bar_phase(), tempo_.bar_sure(),
+                                                 tempo_.bpm(), dt);
+    if (timed) lt = lap(kStSections, lt);
 
     // the show time of this analysis: k0 / draw_fps (k0 = its first draw) = analyses / analysis_hz, the same double
     double t = static_cast<double>(analyses_) / static_cast<double>(cfg_.analysis_hz);
@@ -277,6 +286,13 @@ void Core::analyse(Features& out) {
     f.melody_note = lead.note;
     f.melody_bend = lead.bend;
     f.rise = rise_.rise;
+    // the five show features (docs/GLOW_TAIL_LANDING_PLAN.md 1.1): WledShow._drawn's two from the Lead, the four meters'
+    f.melody_vibrato = lead.vibrato;
+    f.melody_sustain = lead.sustain;
+    f.tail = tail;
+    f.landing = landing;
+    f.section_turn = section.turn;
+    f.section_weight = section.weight;
     out = f;
 
     Probe& p = probe_;
@@ -299,7 +315,7 @@ void Core::analyse(Features& out) {
 const char* Core::stage_name(int stage) {
     static const char* const kNames[kStageCount] = {
         "feed bank", "feed total", "bank read", "gate",   "analyzer", "onsets",   "timbre",   "tempo",
-        "harmony",   "entrance+mood", "events", "bar",    "melody",   "contrast", "features", "analyse total"};
+        "harmony",   "entrance+mood", "events", "bar",    "melody",   "contrast", "sections", "features", "analyse total"};
     return stage >= 0 && stage < kStageCount ? kNames[stage] : "?";
 }
 

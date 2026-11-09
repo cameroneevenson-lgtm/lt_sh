@@ -166,6 +166,15 @@ struct EffectState {
     float ring[kMaxPixels] = {};      // take_back's ring
     float blur_a[kMaxPixels] = {};   // take_back's scratch; after it, apply_ticks' Dirichlet light ...
     float blur_b[kMaxPixels] = {};   // ... and dark
+    // The long-note bloom (glow_shape, item 4) eased toward melody_sustain, 0..1, and the shimmer's slow part of the melody
+    // bend (item 1; have_ false until the first frame): docs/GLOW_TAIL_LANDING_PLAN.md 2.1, 2.2
+    float bloom = 0.0f;
+    bool have_shimmer_hp = false;
+    float shimmer_hp = 0.0f;
+    // The soft landing's picture (wled_effects.soft_landing), latched when landing first rises: the base hue, the span and the
+    // mode's cool; have_soft is false until a landing begins and again once it ends.
+    bool have_soft = false;
+    float soft_turn = 0.0f, soft_span = 0.0f, soft_cool = 0.0f;
 };
 
 // Builds the table render() reads its Gaussians from (513 floats of static DRAM, docs/RENDER_LUT_PLAN.md 2c). Call it once

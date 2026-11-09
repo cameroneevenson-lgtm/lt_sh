@@ -50,10 +50,17 @@ struct Features {
     // believed minor, 0..1 each; 0 and 0 = today's show
     float key_minor = 0.0f;
     float chord_minor = 0.0f;
+    // The five show features (docs/GLOW_TAIL_LANDING_PLAN.md 1.1): each 0 = today's frame. None is PC-only.
+    float melody_vibrato = 0.0f;   // melody.Melody: how surely the lead's held note carries a vibrato, 0..1
+    float melody_sustain = 0.0f;   // melody.Melody: how long the note now held has stood steady, ramp(hold_s, BLOOM_FROM_S, BLOOM_FULL_S)
+    float tail = 0.0f;             // tail.TailMeter: how long the recording's notes ring after they stop, dry 0 .. reverb-soaked 1
+    float landing = 0.0f;          // song_end.SongEnd: the soft landing after a song ends, 0..1 (eased)
+    float section_turn = 0.0f;     // sections.SectionMemory: the colour (key_turn + chord_turn, turns) this section drew last time ...
+    float section_weight = 0.0f;   // ... and how far to recall it, 0..1
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 30 as
-// of 2026-11-06 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 29;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 36 as
+// of 2026-11-08 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 35;
 
 }  // namespace prph

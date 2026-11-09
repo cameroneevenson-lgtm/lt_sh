@@ -421,7 +421,7 @@ constexpr int COLOUR_REACH_FIFTHS = 3;
 // skipped SILENT: an object (Harmony(...)), not data
 }  // namespace prph::harmony
 
-// ---- melody (prph_strk/melody.py): 35 constants
+// ---- melody (prph_strk/melody.py): 50 constants
 namespace prph::melody {
 constexpr bool MELODY = false;
 constexpr float MEL_LO_HZ = 150.0f;
@@ -464,6 +464,22 @@ constexpr float MEL_PRESENT_ON_S = 0.1f;
 constexpr float MEL_PRESENT_HOLD_S = 0.25f;
 constexpr float MEL_PRESENT_RISE_S = 0.05f;
 constexpr float MEL_PRESENT_FADE_S = 0.3f;
+// melody.VIB_RATES_HZ: tuple of 5 floats
+inline constexpr float VIB_RATES_HZ[5] = {4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+constexpr float VIB_TAU_S = 0.25f;
+constexpr float VIB_HP_S = 0.3f;
+constexpr float VIB_MIN_CENTS = 10.0f;
+constexpr float VIB_FULL_CENTS = 40.0f;
+constexpr float VIB_MAX_CENTS = 100.0f;
+constexpr float VIB_PURITY = 0.65f;
+constexpr float VIB_ON_S = 0.3f;
+constexpr float VIB_RISE_S = 0.15f;
+constexpr float VIB_FALL_S = 0.3f;
+constexpr float BLOOM_FROM_S = 1.0f;
+constexpr float BLOOM_FULL_S = 3.0f;
+constexpr float BLOOM_STEADY_ST = 0.5f;
+constexpr float BLOOM_LEVEL_DB = 4.0f;
+constexpr float BLOOM_LEVEL_S = 0.3f;
 }  // namespace prph::melody
 
 // ---- events (prph_strk/events.py): 22 constants
@@ -492,7 +508,52 @@ constexpr float EVENT_FLAT_LO = 0.85f;
 constexpr float EVENT_FLAT_HI = 0.95f;
 }  // namespace prph::events
 
-// ---- wled_effects (prph_strk/wled_effects.py): 119 constants
+// ---- tail (prph_strk/tail.py): 12 constants
+namespace prph::tail {
+constexpr float TAIL_LO_HZ = 250.0f;
+constexpr float TAIL_HI_HZ = 8000.0f;
+constexpr float TAIL_WINDOW_DB = 40.0f;
+constexpr float TAIL_FLOOR_DB = -60.0f;
+constexpr float TAIL_STEP_MIN_DB = 0.2f;
+constexpr float TAIL_STEP_MAX_DB = 8.0f;
+constexpr int TAIL_RUN_HOPS = 5;
+constexpr int TAIL_RUN_MAX_HOPS = 25;
+constexpr float TAIL_DRY_DB_S = 160.0f;
+constexpr float TAIL_WET_DB_S = 40.0f;
+constexpr float TAIL_TAU_S = 8.0f;
+constexpr float TAIL_SILENT_S = 5.0f;
+}  // namespace prph::tail
+
+// ---- song_end (prph_strk/song_end.py): 10 constants
+namespace prph::song_end {
+constexpr float SOFT_PLAYED_S = 20.0f;
+constexpr float SOFT_QUIET_S = 3.0f;
+constexpr float SOFT_FADE_DB = 10.0f;
+constexpr float SOFT_FADE_QUIET_S = 1.5f;
+constexpr float SOFT_FAST_S = 1.5f;
+constexpr float SOFT_SLOW_S = 15.0f;
+constexpr float SOFT_IN_S = 2.0f;
+constexpr float SOFT_HOLD_S = 45.0f;
+constexpr float SOFT_OUT_S = 15.0f;
+constexpr float SOFT_WAKE_S = 0.5f;
+}  // namespace prph::song_end
+
+// ---- sections (prph_strk/sections.py): 11 constants
+namespace prph::sections {
+constexpr int SEC_PHRASE_BARS = 4;
+constexpr int SEC_MAX_PHRASES = 48;
+constexpr int SEC_MAX = 8;
+constexpr int SEC_MATCH_BARS = 3;
+constexpr float SEC_LOUD_DB = 3.0f;
+constexpr int SEC_BRIGHT_CLASSES = 8;
+constexpr int SEC_SEEN_BARS = 4;
+constexpr float SEC_RECALL = 0.6f;
+constexpr float SEC_IN_S = 1.0f;
+constexpr float SEC_OUT_S = 1.0f;
+constexpr float SEC_RESET_S = 2.5f;
+}  // namespace prph::sections
+
+// ---- wled_effects (prph_strk/wled_effects.py): 130 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -559,6 +620,17 @@ constexpr float MODE_COOL_HUE = 0.6666666666666666f;  // = 2.0 / 3.0
 constexpr float MODE_KEY_TAU_S = 1.0f;
 constexpr float MODE_CHORD_TAU_S = 0.1f;
 constexpr float MODE_SETTLE = 0.0001f;
+constexpr float SHIMMER_DEPTH = 0.35f;
+constexpr float SHIMMER_CENTS = 30.0f;
+constexpr float SHIMMER_HP_S = 0.3f;
+constexpr float BLOOM_WIDEN = 1.5f;
+constexpr float BLOOM_DIM = 0.3f;
+constexpr float BLOOM_SNAP = 0.001f;
+constexpr float BLOOM_IN_S = 0.5f;
+constexpr float BLOOM_OUT_S = 0.25f;
+constexpr float TAIL_RELEASE_MAX_S = 0.6f;
+constexpr float TAIL_GLOW_GAIN = 1.0f;
+constexpr float SOFT_LEVEL = 0.18f;
 constexpr float PULSE_DEPTH = 0.65f;
 constexpr float LEVEL_EXPAND_WILD = 3.0f;
 constexpr float PERC_FULL = 0.35f;

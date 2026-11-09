@@ -72,6 +72,9 @@
 #include "prph/onset.h"
 #include "prph/pitch.h"
 #include "prph/resonator.h"
+#include "prph/sections.h"
+#include "prph/song_end.h"
+#include "prph/tail.h"
 #include "prph/tempo.h"
 #include "prph/timbre.h"
 
@@ -97,11 +100,12 @@ enum Stage : int {
     kStTimbre,
     kStTempo,           // TempoTracker.step
     kStHarmony,
-    kStEntranceMood,    // Entrance.step, Rise.step, the strongest strike and Mood.step
+    kStEntranceMood,    // Entrance.step, TailMeter.step, SongEnd.step, Rise.step, the strongest strike and Mood.step
     kStEvents,          // Events.step (the one event detector, on the bank's sub-block readout; steps before the onsets, M4)
     kStBar,             // TempoTracker.bar_step (the bar meter on the hop's strikes, after the events)
     kStMelody,
     kStContrast,
+    kStSections,        // SectionMemory.step (the section memory on this hop's harmony and bar, docs/GLOW_TAIL_LANDING_PLAN.md 1.5)
     kStFeatures,        // the show time, the Features and the probe
     kStAnalyseTotal,    // analyse: the whole call
     kStageCount
@@ -197,8 +201,11 @@ private:
     TempoTracker tempo_;
     HarmonyTracker harmony_;
     Entrance entrance_;
+    TailMeter tail_;            // the five show features' meters (docs/GLOW_TAIL_LANDING_PLAN.md 1.2)
+    SongEnd song_end_;
     Rise rise_;
     Mood mood_;
+    SectionMemory sections_;
     Melody melody_;
     Events events_;
     Contrast contrast_;

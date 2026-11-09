@@ -288,6 +288,104 @@ float rise_energy(const Features& f) { return W::RISE_LIFT * clip01(f.rise); }
 // brighter hits), clamped to 0..1; exactly the strike's own at rise 0.
 float heard_strength(const Event& e, const Features& f) { return clip01(e.strength + W::RISE_STRIKE * clip01(f.rise)); }
 
+// -- the five show features' drawer seams (wled_effects.glow_shape, tail_levels, tail_glow_decay, soft_landing,
+// recalled_colour; docs/GLOW_TAIL_LANDING_PLAN.md 1.3). Each is an identity at a 0 reading, guarded on the reading so no
+// arithmetic runs then: a 0 draws today's frame bit for bit. Workstream B fills glow_shape, C tail_levels and
+// tail_glow_decay, D soft_landing, G recalled_colour; the call sites stay.
+
+struct GlowShape {
+    float sigma = 1.0f;  // the new glow paint's width scale (the bloom, item 4) ...
+    float level = 1.0f;  // ... and its level scale (the bloom's dim, the shimmer's ripple, item 1)
+};
+
+// (sigma scale, level scale) for this frame's new glow paint: the bloom (item 4) then the shimmer (item 1); exactly (1, 1)
+// at sustain 0 and vibrato 0.
+GlowShape glow_shape(const Features& f, float dt, EffectState& s) {
+    const float sustain = clip01(finite(f.melody_sustain)), vibrato = clip01(finite(f.melody_vibrato));
+    const float bend = finite(f.melody_bend);
+    float hp = s.have_shimmer_hp ? s.shimmer_hp : bend;
+    hp += (bend - hp) * ease(dt, W::SHIMMER_HP_S);  // tracked always: a vibrato finds its slow part settled
+    s.shimmer_hp = hp;
+    s.have_shimmer_hp = true;
+    GlowShape g;
+    if (sustain <= 0.0f && vibrato <= 0.0f && s.bloom <= 0.0f) return g;
+    if (sustain > s.bloom) {
+        s.bloom += (sustain - s.bloom) * ease(dt, W::BLOOM_IN_S);
+    } else {
+        s.bloom += (sustain - s.bloom) * ease(dt, W::BLOOM_OUT_S);
+        if (sustain <= 0.0f && s.bloom < W::BLOOM_SNAP) s.bloom = 0.0f;
+    }
+    const float ripple = vibrato * pymin(1.0f, pymax(-1.0f, (bend - hp) * 100.0f / W::SHIMMER_CENTS));
+    g.sigma = 1.0f + W::BLOOM_WIDEN * s.bloom;
+    g.level = (1.0f - W::BLOOM_DIM * s.bloom) * (1.0f + W::SHIMMER_DEPTH * ripple);
+    return g;
+}
+
+// The levels the chase and the shadows draw: Features.levels held back by the tail's extra release; exactly f.levels at
+// tail 0.
+void tail_levels(const Features& f, float dt, EffectState& s, float* levels) {
+    (void)dt;
+    (void)s;
+    for (int b = 0; b < 3; ++b) levels[b] = f.levels[b];
+    if (clip01(finite(f.tail)) <= 0.0f) return;
+    // workstream C: the release no faster than TAIL_RELEASE_MAX_S x tail
+}
+
+// The glow trail's time constant this frame: MELODY_GLOW_TAIL_S x (1 + TAIL_GLOW_GAIN x tail) x hit_tau / TICK_TAU_S;
+// exactly today's MELODY_GLOW_TAIL_S x hit_tau / TICK_TAU_S at tail 0.
+float tail_glow_decay(const Features& f, const EffectState& s) {
+    if (clip01(finite(f.tail)) <= 0.0f) return W::MELODY_GLOW_TAIL_S * s.hit_tau / W::TICK_TAU_S;
+    return W::MELODY_GLOW_TAIL_S * s.hit_tau / W::TICK_TAU_S;  // workstream C: x (1 + TAIL_GLOW_GAIN x tail)
+}
+
+inline float cooled(float hue, float cool);   // defined below with the other mode-shading helpers
+
+// rgb x (1 - landing) + landing x the latched dim picture (item 5); exactly rgb at landing 0. The picture is the song's last
+// colours at SOFT_LEVEL: the base hue (the hue spring's, without the rainbow), the span and the mode's cool are latched on
+// the frame landing first rises and let go when it is 0 again; the shadows are the calm strip's (flat levels, no beat,
+// energy 0). x is s.x, the strip the frame was laid out on.
+void soft_landing(float* rgb, const Features& f, int n, float dt, EffectState& s) {
+    (void)dt;
+    const float landing = clip01(finite(f.landing));
+    if (landing <= 0.0f) {
+        s.have_soft = false;
+        return;
+    }
+    if (!s.have_soft) {
+        s.have_soft = true;
+        s.soft_turn = s.springs.hue.value();
+        s.soft_span = W::SPAN_DULL + (W::SPAN_BRIGHT - W::SPAN_DULL) * pymin(1.0f, pymax(0.0f, finite(f.centroid)));
+        s.soft_cool = W::MODE_KEY_HUE * s.mode_key + W::MODE_CHORD_HUE * s.mode_chord;
+    }
+    // The calm strip's shadows, worked out with exp() rather than the render's Gaussian table: the picture sits near one
+    // level, where a byte is rounded (not dithered), so a table's 1e-4 would move a rounding edge several draws at 150 and
+    // 200 fps against the Python's. Flat levels make the width one number for every gap.
+    constexpr float kDepth = W::SHADOW_DEPTH * W::SHADOW_CALM_DEPTH;   // energy 0
+    constexpr float kWidth = W::SHADOW_W_QUIET + (W::SHADOW_W_LOUD - W::SHADOW_W_QUIET) * 0.5f;   // levels 0.5, no beat
+    const float travel = s.shift_part;   // the shadows' unsprung place (not the spring's: G2 at 150 and 200 fps showed its float lag in this dim picture)
+    for (int i = 0; i < n; ++i) {
+        const float xi = s.x[i];
+        const float pos = W::CHASE_CYCLES * xi - travel;
+        const float d = pos - fast_floor(pos) - 0.5f;
+        const float sway = 1.0f - kDepth * std::exp(-0.5f * (d / kWidth) * (d / kWidth));
+        float r, g, b;
+        hsv_to_rgb(cooled(s.soft_turn + s.soft_span * xi, s.soft_cool), W::SAT_CALM, W::SOFT_LEVEL * sway, r, g, b);
+        rgb[3 * i] = rgb[3 * i] * (1.0f - landing) + landing * r;
+        rgb[3 * i + 1] = rgb[3 * i + 1] * (1.0f - landing) + landing * g;
+        rgb[3 * i + 2] = rgb[3 * i + 2] * (1.0f - landing) + landing * b;
+    }
+}
+
+// (key_turn, key_conf, chord_turn) base_hue reads: the live ones blended toward section_turn by section_weight (item 2);
+// exactly the live ones at section_weight 0.
+void recalled_colour(const Features& f, float* live) {
+    live[0] = f.key_turn;
+    live[1] = f.key_conf;
+    live[2] = f.chord_turn;
+    if (clip01(finite(f.section_weight)) <= 0.0f) return;
+    // workstream G: the blend toward the section's remembered colour
+}
+
 // wled_effects.bar_colour: (key_turn, key_conf, chord_turn) the hue reads (the colour snap): while a bar is confirmed
 // (bar_sure > BAR_SNAP_FROM) the latch takes the live values only on the one (bar_phase fell since the last draw) and holds
 // between; with no confirmed bar the live values, and the latch refreshed every frame so a later confirm starts from the
@@ -296,9 +394,11 @@ void bar_colour(const Features& f, EffectState& s, float* turns) {
     const float phase = finite(f.bar_phase);
     const bool wrapped = s.have_bar_last && phase < s.bar_last;
     if (clip01(f.bar_sure) <= W::BAR_SNAP_FROM || !s.have_bar_turns || wrapped) {
-        s.bar_turns[0] = f.key_turn;
-        s.bar_turns[1] = f.key_conf;
-        s.bar_turns[2] = f.chord_turn;
+        float live[3];
+        recalled_colour(f, live);  // the live harmony colour, or the section's remembered one blended in (item 2)
+        s.bar_turns[0] = live[0];
+        s.bar_turns[1] = live[1];
+        s.bar_turns[2] = live[2];
         s.have_bar_turns = true;
     }
     s.bar_last = phase;
@@ -789,8 +889,8 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         s.have_glow_rgb = false;
 #endif
     }
-    // a shorter smear in a dense fill (last frame's hit_tau)
-    const float decay = std::exp(-dt / (W::MELODY_GLOW_TAIL_S * s.hit_tau / W::TICK_TAU_S));
+    // a shorter smear in a dense fill (last frame's hit_tau), a longer one on a reverb-soaked recording (tail_glow_decay)
+    const float decay = std::exp(-dt / tail_glow_decay(f, s));
     for (int i = 0; i < n; ++i) {
         glow[i] = pymax((glow[i] + W::MELODY_GLOW_FLOOR) * decay - W::MELODY_GLOW_FLOOR, 0.0f);  // trail ends at the floor
     }
@@ -826,10 +926,13 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         // The new glow is cut where it falls to the trail's floor F (0 below F, itself from 2F, 2 (lit - F) between, as the
         // Python), so it lights only the pixels within `reach` of its path, sigma sqrt(2 ln(amp / F)) (amp its peak): the
         // loop runs over those (and a pixel either side, so float32 rounding of the bound never drops one), not the strip.
-        const float amp = W::MELODY_GLOW_LEVEL * gate * bright;
+        // the bloom's and the shimmer's shape (glow_shape; (1, 1) with neither: a multiply or divide by 1.0f is exact)
+        const GlowShape shape = glow_shape(f, dt, s);
+        const float amp = W::MELODY_GLOW_LEVEL * gate * bright * shape.level;
+        const float inv_sigma = kInvMelodyGlowSigma / shape.sigma;
         int i0 = 0, i1 = -1;
         if (amp > W::MELODY_GLOW_FLOOR) {
-            const float reach = W::MELODY_GLOW_SIGMA * std::sqrt(2.0f * std::log(amp / W::MELODY_GLOW_FLOOR));
+            const float reach = W::MELODY_GLOW_SIGMA * shape.sigma * std::sqrt(2.0f * std::log(amp / W::MELODY_GLOW_FLOOR));
             if (n > 1) {
                 const float last = static_cast<float>(n - 1);
                 i0 = static_cast<int>(fast_floor(npclip((lo - reach) * last, -2.0f, last + 2.0f))) - 1;
@@ -842,7 +945,7 @@ void apply_melody_glow(float* rgb, const Features& f, int n, float dt, EffectSta
         }
         for (int i = i0; i <= i1; ++i) {
             const float off = pymax(0.0f, pymax(lo - x[i], x[i] - hi));  // the pixel's distance from the path
-            const float d = off * kInvMelodyGlowSigma;
+            const float d = off * inv_sigma;
             float lit = 0.0f;
             if (d * d <= 100.0f) lit = amp * gauss(d * d);
             if (!(lit >= 2.0f * W::MELODY_GLOW_FLOOR)) lit = pymax(0.0f, 2.0f * (lit - W::MELODY_GLOW_FLOOR));
@@ -933,7 +1036,8 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     const float expo = 1.0f + (W::LEVEL_EXPAND_WILD - 1.0f) * smoothstep(f.mood);
     ShadowCtx ctx;
     float lv[3];
-    for (int b = 0; b < 3; ++b) lv[b] = std::pow(npclip(f.levels[b], 0.0f, 1.0f), expo);
+    tail_levels(f, dt, s, lv);  // the levels held back by the recording's reverb tail: exactly f.levels at tail 0
+    for (int b = 0; b < 3; ++b) lv[b] = std::pow(npclip(lv[b], 0.0f, 1.0f), expo);
     ctx.lv = make_interp3(lv);
     const Interp3 pulse = make_interp3(npclip(f.pulse[0], 0.0f, 1.0f), npclip(f.pulse[1], 0.0f, 1.0f), npclip(f.pulse[2], 0.0f, 1.0f));
     const float depth = W::PULSE_DEPTH * m * pymin(1.0f, pymax(0.0f, f.perc_share) / W::PERC_FULL);
@@ -1012,6 +1116,7 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
         p[1] = p[1] / mx * bar;
         p[2] = p[2] / mx * bar;
     }
+    soft_landing(rgb, f, n, dt, s);  // the song's end eases the whole picture into its dim glow (exactly rgb at 0)
     for (int i = 0; i < 3 * n; ++i) rgb[i] = npclip(rgb[i], 0.0f, 1.0f);
     s.frame += 1;
 }

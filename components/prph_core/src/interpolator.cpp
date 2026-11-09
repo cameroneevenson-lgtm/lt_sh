@@ -66,6 +66,13 @@ bool Interpolator::at(float t, Features& out) {
         r.rise = lerp(prev_.rise, cur_.rise, u);
         r.key_minor = lerp(prev_.key_minor, cur_.key_minor, u);
         r.chord_minor = lerp(prev_.chord_minor, cur_.chord_minor, u);
+        // the five show features (docs/GLOW_TAIL_LANDING_PLAN.md 1.1): five eased scalars; section_turn is a STEP field
+        // (a colour in turns: carried as the latest, with r = cur_ above)
+        r.melody_vibrato = lerp(prev_.melody_vibrato, cur_.melody_vibrato, u);
+        r.melody_sustain = lerp(prev_.melody_sustain, cur_.melody_sustain, u);
+        r.tail = lerp(prev_.tail, cur_.tail, u);
+        r.landing = lerp(prev_.landing, cur_.landing, u);
+        r.section_weight = lerp(prev_.section_weight, cur_.section_weight, u);
     }
     if (since > 0.0f) {
         // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until
