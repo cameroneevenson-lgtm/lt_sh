@@ -353,7 +353,7 @@ over `/ota`, valid on every boot. Measured on the unit:
 
 Defaults in `main/settings.cpp` (this unit's wiring and the PC's `[wled]` defaults); NVS namespace `lt_sh`
 overrides them: `n_leds0`/`n_leds1` (144 + 144, one strip), `n_virtual` (288), `max_ma`
-(2200), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `an_hz` (50, or 25), `mic_right`
+(8400: 4.2 A an output on the 10 A supply; the DDP guard `kGuardMa` is 4200 an output), `ma_led`, `idle_ma`, `gain` (`MIC_GAIN`), `an_hz` (50, or 25), `mic_right`
 (PDM slot, left by default), and in the hybrid build `idle_show` (the button), `draw_fps` (100), `bright` (0.48) and
 `gate` (on), the last three written by `POST /settings`. Since prph_core `33a26ee` (one look) the old NVS keys `mirror`, `mel_glow`, `col_clock`, `dither`, `dlock`, `blend`, `swidth`, `chits` and `clhits` are no longer read (left on the devices, ignored).
 

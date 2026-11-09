@@ -34,7 +34,7 @@ Settings make_defaults() {
     s.n_leds[0] = 144;  // one logical strip of 288 across the two outputs
     s.n_leds[1] = 144;
     s.n_virtual = 288;  // the PC renders every pixel (esp_profile's PC_PROFILE virtual=0): one picture LED 0..287
-    s.max_ma = prph::wled_output::MAX_MA_DEFAULT;
+    s.max_ma = 8400.0f;  // 4.2 A for each of the two outputs on the 5 V 10 A supply (Cameron 2026-11-09); the guard holds each output to 4.2 A
     s.ma_per_led = prph::wled_output::MA_PER_LED_DEFAULT;
     s.idle_ma_per_led = prph::wled_output::IDLE_MA_PER_LED_DEFAULT;
     s.gain = prph::MIC_GAIN;
