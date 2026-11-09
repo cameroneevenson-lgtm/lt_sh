@@ -66,7 +66,7 @@ constexpr float RES_SUB_HI_HZ = 16000.0f;
 constexpr float RES_FLUSH = 1e-30f;
 }  // namespace prph::resonator
 
-// ---- tempo (prph_strk/tempo.py): 183 constants
+// ---- tempo (prph_strk/tempo.py): 186 constants
 namespace prph::tempo {
 constexpr float FLUX_LO_HZ = 20.0f;
 constexpr float FLUX_HI_HZ = 2000.0f;
@@ -186,6 +186,9 @@ constexpr float RISE_UP_S = 1.0f;
 constexpr float RISE_FALL_S = 10.0f;
 constexpr float RISE_HIT = 0.5f;
 constexpr float RISE_HIT_HOLD_S = 0.5f;
+constexpr float SWING_NOW_S = 2.0f;
+constexpr float SWING_QUIET_DB = -27.0f;
+constexpr float SWING_LOUD_DB = -18.0f;
 constexpr float CLOCK_WINDOW = 0.2f;
 constexpr float CLOCK_HALF_TAU_S = 4.0f;
 constexpr float CLOCK_FLIP = 1.5f;
@@ -553,7 +556,7 @@ constexpr float SEC_OUT_S = 1.0f;
 constexpr float SEC_RESET_S = 2.5f;
 }  // namespace prph::sections
 
-// ---- wled_effects (prph_strk/wled_effects.py): 130 constants
+// ---- wled_effects (prph_strk/wled_effects.py): 133 constants
 namespace prph::wled_effects {
 constexpr float CHASE_SAT = 1.0f;
 constexpr float SAT_CALM = 0.7f;
@@ -654,6 +657,9 @@ constexpr float SURGE_LIFT = 0.9f;
 constexpr float CONTRAST_LIFT = 0.6f;
 constexpr float RISE_LIFT = 1.0f;
 constexpr float RISE_STRIKE = 1.0f;
+constexpr float SWING_LIFT = 1.0f;
+constexpr float SWING_DIM = 0.35f;
+constexpr float SWING_STRIKE = 0.5f;
 constexpr float HIT_SAT = 0.42f;
 constexpr float DENSE_TAU_SHARE = 0.8f;
 constexpr float DENSE_TAU_MIN = 0.05f;

@@ -131,6 +131,7 @@ void write_analysis(std::FILE* f, long index, const Features& x, const prph::Pro
     put_f(f, "landing", x.landing);
     put_f(f, "section_turn", x.section_turn);
     put_f(f, "section_weight", x.section_weight);
+    put_f(f, "swing", x.swing);
     // the extras (esp_profile.EXTRAS)
     put_f(f, "flux", p.flux);
     put_f(f, "onset_rise", p.rise);

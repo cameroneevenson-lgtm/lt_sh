@@ -73,6 +73,7 @@ bool Interpolator::at(float t, Features& out) {
         r.tail = lerp(prev_.tail, cur_.tail, u);
         r.landing = lerp(prev_.landing, cur_.landing, u);
         r.section_weight = lerp(prev_.section_weight, cur_.section_weight, u);
+        r.swing = lerp(prev_.swing, cur_.swing, u);   // docs/SONG_CONTRAST_PLAN.md 3.1: one eased scalar
     }
     if (since > 0.0f) {
         // PHASE_OF: the beat clock runs on from the latest analysis at its own tempo, but never across the next beat until

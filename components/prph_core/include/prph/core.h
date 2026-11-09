@@ -204,6 +204,7 @@ private:
     TailMeter tail_;            // the five show features' meters (docs/GLOW_TAIL_LANDING_PLAN.md 1.2)
     SongEnd song_end_;
     Rise rise_;
+    Swing swing_;
     Mood mood_;
     SectionMemory sections_;
     Melody melody_;

@@ -285,8 +285,18 @@ float bar_swell(const Features& f) {
 float rise_energy(const Features& f) { return W::RISE_LIFT * clip01(f.rise); }
 
 // wled_effects.heard_strength: the strength a heard strike is drawn at: its own plus RISE_STRIKE x rise (louder music draws
-// brighter hits), clamped to 0..1; exactly the strike's own at rise 0.
-float heard_strength(const Event& e, const Features& f) { return clip01(e.strength + W::RISE_STRIKE * clip01(f.rise)); }
+// brighter hits) plus SWING_STRIKE x max(0, swing), clamped to 0..1; exactly the strike's own at rise 0 and swing 0.
+float heard_strength(const Event& e, const Features& f) {
+    return clip01(e.strength + W::RISE_STRIKE * clip01(f.rise) + W::SWING_STRIKE * pymax(0.0f, f.swing));
+}
+
+// wled_effects.swing_energy / swing_dim / strike_floor (docs/SONG_CONTRAST_PLAN.md 2.1): the energy a loud passage lifts the
+// whole strip to, SWING_LIFT x max(0, swing); the share of the chase's ceiling a quiet passage leaves, 1 - SWING_DIM x
+// max(0, -swing); the least a strike shows at, TICK_FLOOR x (1 - SWING_STRIKE x max(0, -swing)). At swing 0 they are exactly
+// 0.0, 1.0 and TICK_FLOOR (today's frame bit for bit); pymax is the Python's max, so a NaN swing reads as 0 there too.
+float swing_energy(const Features& f) { return W::SWING_LIFT * pymax(0.0f, f.swing); }
+float swing_dim(const Features& f) { return 1.0f - W::SWING_DIM * pymax(0.0f, -f.swing); }
+float strike_floor(const Features& f) { return W::TICK_FLOOR * (1.0f - W::SWING_STRIKE * pymax(0.0f, -f.swing)); }
 
 // -- the five show features' drawer seams (wled_effects.glow_shape, tail_levels, tail_glow_decay, soft_landing,
 // recalled_colour; docs/GLOW_TAIL_LANDING_PLAN.md 1.3). Each is an identity at a 0 reading, guarded on the reading so no
@@ -567,7 +577,7 @@ void step_dir_hits(const Features& f, float m, float dt, EffectState& s) {
             const float amount = gain * heard_strength(e, f) * dim;
             if (!top_up(s, e, f.t, amount, gain)) strike(s, e, f.t, amount, tau);
         } else {
-            strike(s, e, f.t, gain * (W::TICK_FLOOR + (1.0f - W::TICK_FLOOR) * heard_strength(e, f)) * dim, tau);
+            strike(s, e, f.t, gain * (strike_floor(f) + (1.0f - W::TICK_FLOOR) * heard_strength(e, f)) * dim, tau);
         }
     }
     const int nc = (f.n_echoes < kMaxEvents) ? f.n_echoes : kMaxEvents;
@@ -1026,7 +1036,8 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
     // The energy: the song's mood lifted by a drop (m), then by the whole music standing out (rise), then, per pixel, by a
     // band standing out from the rest of the song. `m` stays the mood alone: the shadows' speed and the pulse's depth read it.
     const float m = pymax(smoothstep(f.mood), W::SURGE_LIFT * s.surge);
-    const float lifted = pymax(m, rise_energy(f));
+    const float lifted = pymax(pymax(m, rise_energy(f)), swing_energy(f));
+    const float swing_hush = swing_dim(f);   // the quiet end's hush on the chase's ceiling
     const Interp3 lift = make_interp3(npclip(f.lift[0], 0.0f, 1.0f), npclip(f.lift[1], 0.0f, 1.0f), npclip(f.lift[2], 0.0f, 1.0f));
     move_shadows(f, m, dt, s);
     const float turn = base_hue(f, dt, s) + rainbow_hue(dt, s);  // the music's colour, pushed round by the rainbow
@@ -1091,7 +1102,7 @@ void render(const Features& f, int n, EffectState& s, float* rgb) {
         // the energy's saturation scale (calm = washed toward white) and brightness ceiling, each shaded by the mode
         const float grey = pymax(pymax(r, g), b);
         const float sk = (W::SAT_CALM + (W::SAT_WILD - W::SAT_CALM) * energy) * desat / W::CHASE_SAT;
-        const float top = (W::TOP_CALM + (W::TOP_WILD - W::TOP_CALM) * energy) * dim;
+        const float top = (W::TOP_CALM + (W::TOP_WILD - W::TOP_CALM) * energy) * dim * swing_hush;
         rgb[3 * i] = (grey + (r - grey) * sk) * top;
         rgb[3 * i + 1] = (grey + (g - grey) * sk) * top;
         rgb[3 * i + 2] = (grey + (b - grey) * sk) * top;

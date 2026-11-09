@@ -94,6 +94,7 @@ void Core::restart() {
     renew(tail_);
     renew(song_end_);
     renew(rise_);
+    renew(swing_);
     renew(mood_);
     renew(sections_);
     events_.init(static_cast<int>(rate));
@@ -226,6 +227,7 @@ void Core::analyse(Features& out) {
     const float tail = tail_.step(spec_, dt);           // the recording's reverb (GLOW_TAIL_LANDING_PLAN 1.5's order) ...
     const float landing = song_end_.step(rms_db, dt_d); // ... and the soft landing after the song ends
     const float rise = rise_.step(rms_db, dt_d);        // the music standing over the song's own last ~15 s
+    swing_.step(rms_db, dt_d);                          // where the music sits right now, -1 (quiet) .. 1 (loud)
     float strongest = 0.0f;                             // max((e.strength for e in events if e.ring_s == 0.0), default=0.0)
     for (int i = 0; i < events_.n_events(); ++i)
         if (events_.event(i).ring_s == 0.0f && events_.event(i).strength > strongest) strongest = events_.event(i).strength;
@@ -293,6 +295,7 @@ void Core::analyse(Features& out) {
     f.landing = landing;
     f.section_turn = section.turn;
     f.section_weight = section.weight;
+    f.swing = swing_.swing;
     out = f;
 
     Probe& p = probe_;

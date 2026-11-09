@@ -112,4 +112,23 @@ private:
     double age_ = 0.0;
 };
 
+// Where the music sits right now, -1 (quiet) .. 1 (loud) (tempo.Swing, docs/SONG_CONTRAST_PLAN.md 2): the level in dB eased
+// over SWING_NOW_S (one pole, seeded on the first heard frame), mapped linearly between the fixed points SWING_QUIET_DB and
+// SWING_LOUD_DB, clamped. Silence holds the level and eases the swing to 0; music back after silence walks the swing to its
+// value on the same pole (`rejoin`) instead of jumping. No memory of the song. Float32 throughout, as the Rise.
+struct Swing {
+    float swing = 0.0f;
+
+    // Advance one frame; the new swing (also `swing`).
+    float step(float rms_db, double dt);
+
+    float now() const;  // NaN until the first heard frame (Python None)
+    bool rejoin() const { return rejoin_; }
+
+private:
+    bool has_now_ = false;
+    float now_ = 0.0f;
+    bool rejoin_ = false;
+};
+
 }  // namespace prph

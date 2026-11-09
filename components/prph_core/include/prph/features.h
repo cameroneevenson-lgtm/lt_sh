@@ -57,10 +57,11 @@ struct Features {
     float landing = 0.0f;          // song_end.SongEnd: the soft landing after a song ends, 0..1 (eased)
     float section_turn = 0.0f;     // sections.SectionMemory: the colour (key_turn + chord_turn, turns) this section drew last time ...
     float section_weight = 0.0f;   // ... and how far to recall it, 0..1
+    float swing = 0.0f;            // tempo.Swing: where the music sits right now, -1 (quiet) .. 1 (loud), from its level over the last ~2 s
 };
 
-// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 36 as
-// of 2026-11-08 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
-constexpr int kFeatureFieldCount = 35;
+// The number of Python dataclass fields mirrored above (a tuple field counts once, as in Python): wled_types.py has 37 as
+// of 2026-11-09 (checked with dataclasses.fields), less melody_present, which is PC-only (esp_profile.PC_ONLY).
+constexpr int kFeatureFieldCount = 36;
 
 }  // namespace prph

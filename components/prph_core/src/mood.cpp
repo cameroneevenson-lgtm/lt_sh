@@ -1,4 +1,4 @@
-// Port of prph_strk/tempo.py Mood, Entrance and Rise. Statement order follows the Python.
+// Port of prph_strk/tempo.py Mood, Entrance, Rise and Swing. Statement order follows the Python.
 #include "prph/mood.h"
 
 #include <cmath>
@@ -159,6 +159,34 @@ float Rise::step(float rms_db, double dt_d) {
     rise += (target - rise) * minf(1.0f, dt / (target > rise ? T::RISE_UP_S : T::RISE_FALL_S));
     if (rise < 1e-6f) rise = 0.0f;
     return rise;
+}
+
+float Swing::now() const { return has_now_ ? now_ : std::numeric_limits<float>::quiet_NaN(); }
+
+float Swing::step(float rms_db, double dt_d) {
+    const float dt = static_cast<float>(dt_d);
+    if (rms_db < T::LOUD_FLOOR_DB) {  // silence: the level is held, the swing eases to 0
+        swing *= std::exp(-dt / T::SWING_NOW_S);
+        if (std::fabs(swing) < 1e-6f) swing = 0.0f;
+        rejoin_ = true;
+        return swing;
+    }
+    if (!has_now_) {
+        has_now_ = true;
+        now_ = rms_db;
+    } else {
+        now_ += (rms_db - now_) * minf(dt / T::SWING_NOW_S, 1.0f);
+    }
+    // the Python's min(1.0, max(-1.0, x)), argument order kept so a NaN lands where it does there
+    const float target =
+        minf(maxf(2.0f * (now_ - T::SWING_QUIET_DB) / (T::SWING_LOUD_DB - T::SWING_QUIET_DB) - 1.0f, -1.0f), 1.0f);
+    if (rejoin_) {
+        swing += (target - swing) * minf(dt / T::SWING_NOW_S, 1.0f);
+        if (std::fabs(target - swing) < 0.01f) rejoin_ = false;
+    } else {
+        swing = target;
+    }
+    return swing;
 }
 
 }  // namespace prph

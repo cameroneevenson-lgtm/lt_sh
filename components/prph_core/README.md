@@ -37,7 +37,11 @@ includes outside the `if(ESP_PLATFORM)` block of `CMakeLists.txt`. Constants com
   the hue's key and chord latched on the one (`bar_colour`) while a bar is confirmed. The rise (`mood.h` `Rise`,
   docs/DYNAMIC_CONTRAST_PLAN.md: the level over the song's own last ~15 s, `Features.rise`) lifts the whole strip's energy
   to `RISE_LIFT x rise` and every heard strike's strength by `RISE_STRIKE x rise` (`rise_energy`, `heard_strength`), and its
-  upward crossing of `RISE_HIT` opens a one-shot window for Mood's drop accent.
+  upward crossing of `RISE_HIT` opens a one-shot window for Mood's drop accent. The swing (`mood.h` `Swing`,
+  docs/SONG_CONTRAST_PLAN.md: the level eased over `SWING_NOW_S` mapped -1..1 between `SWING_QUIET_DB` and `SWING_LOUD_DB`,
+  `Features.swing`) lifts the energy to `SWING_LIFT x max(0, swing)` and every heard strike by `SWING_STRIKE x max(0, swing)`,
+  and at its quiet end lowers the chase's ceiling by `SWING_DIM` and the strikes' floor by `SWING_STRIKE` of their share
+  (`swing_energy`, `swing_dim`, `strike_floor`); exactly today's frame at swing 0.
 - `src/`: library sources (`events.cpp` and `contrast.cpp` among them) plus `prph_run.cpp` (the JSONL runner, `Core` end to end) and `sha1.h` (frame hashes, tool only).
 - `tests/test_main.cpp`: `prph_tests` (output, `Core`: restart, the clock rebases, the silence gate on the bank);
   `tests/test_<module>.cpp`: each module against its Python dump (`tools/unit_vectors/<module>.py`, written into
