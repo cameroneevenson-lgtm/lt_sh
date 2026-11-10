@@ -1,6 +1,6 @@
 prph_core vendored from prph_strk by tools/vendor_core.py. Do not edit here; change prph_strk and re-vendor.
-commit: eb67e379b81cea323196079550d4f63204ce3296
-date:   2026-11-09T18:52:26-05:00
+commit: 5e27f7170d1d22a160684c354025399b2e801613
+date:   2026-11-10T18:20:35-05:00
 source: C:\Tools\prph_strk
 
 sha256  file
