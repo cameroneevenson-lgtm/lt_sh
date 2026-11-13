@@ -9,6 +9,7 @@
 #include "prph/buffers.h"
 #include "prph_constants.h"
 #include "prph_mic_curve.h"
+#include "sdkconfig.h"
 
 namespace lt {
 
@@ -34,13 +35,21 @@ Settings make_defaults() {
     s.n_leds[0] = 144;  // one logical strip of 288 across the two outputs
     s.n_leds[1] = 144;
     s.n_virtual = 288;  // the PC renders every pixel (esp_profile's PC_PROFILE virtual=0): one picture LED 0..287
+#if CONFIG_PRPH_HOME
+    s.max_ma = 4800.0f;  // the home unit: 2.4 A for each of the two outputs (Cameron 2026-11-13); the guard holds each output to 2.4 A
+#else
     s.max_ma = 8400.0f;  // 4.2 A for each of the two outputs on the 5 V 10 A supply (Cameron 2026-11-09); the guard holds each output to 4.2 A
+#endif
     s.ma_per_led = prph::wled_output::MA_PER_LED_DEFAULT;
     s.idle_ma_per_led = prph::wled_output::IDLE_MA_PER_LED_DEFAULT;
     s.gain = prph::MIC_GAIN;
     s.analysis_hz = 50;  // the PC's rate; the thresholds are tuned at 50 (hop 441)
     s.mic_right_slot = false;
+#if CONFIG_PRPH_HOME
+    s.idle_show = true;  // the home unit: the show runs whenever it is powered (Cameron 2026-11-13)
+#else
     s.idle_show = false;  // never on without a press
+#endif
     s.draw_fps = 100;
     s.brightness = 0.48f;  // the PC's live look ([wled] brightness = 0.48: 0.35 lifted to carry the bar swell, 2026-11-05)
     s.silence_gate = true;
@@ -104,7 +113,9 @@ void settings_load() {
         get_float(h, "gain", 0.0f, 1000.0f, s.gain);
         get_i32(h, "an_hz", 25, 50, s.analysis_hz);
         get_bool(h, "mic_right", s.mic_right_slot);
-        get_bool(h, "idle_show", s.idle_show);
+#if !CONFIG_PRPH_HOME
+        get_bool(h, "idle_show", s.idle_show);  // the home unit ignores it: every power-up starts the show
+#endif
         get_i32(h, "draw_fps", 10, 200, s.draw_fps);
         get_float(h, "bright", 0.0f, 1.0f, s.brightness);
         get_bool(h, "gate", s.silence_gate);
@@ -127,6 +138,9 @@ void settings_load() {
 
 bool settings_save_idle_show(bool on) {
     g_settings.idle_show = on;
+#if CONFIG_PRPH_HOME
+    return true;  // a button press lasts until the next power-up: nothing to save
+#else
     nvs_handle_t h;
     esp_err_t err = nvs_open("lt_sh", NVS_READWRITE, &h);
     if (err == ESP_OK) {
@@ -136,6 +150,7 @@ bool settings_save_idle_show(bool on) {
     }
     if (err != ESP_OK) ESP_LOGE(TAG, "idle_show=%d not saved to NVS: %s", on ? 1 : 0, esp_err_to_name(err));
     return err == ESP_OK;
+#endif
 }
 
 bool settings_valid_draw_fps(int fps) { return fps >= 10 && fps <= 200 && fps % g_settings.analysis_hz == 0; }

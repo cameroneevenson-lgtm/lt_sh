@@ -79,7 +79,7 @@ HTTP. The mic, `/capture` and the benchmarks stay compiled but idle.
   any type other than 0x00/0x01/0x0B, a datagram shorter than its header + length), and anything from outside
   the unit's own subnet. It copies RGB into GRB wire order at the byte offset, clamped to 3 x LED count.
 - A frame is shown only on a PUSH whose packets ran contiguously from offset 0; anything else counts as
-  `incomplete`. Before it is handed over, each output is clamped to 1200 mA (WLED's estimate,
+  `incomplete`. Before it is handed over, each output is clamped to `CONFIG_PRPH_GUARD_MA` (4200 mA; 2400 in the home build) (WLED's estimate,
   `sum(r+g+b) * 55 / 765 + 1` mA per LED, scaled by `limit*255/total + 1` over 256, no recovery filter).
 - Three buffers: one transmitting, one ready, one filling. A ready frame replaced before `ddp_led` took it is
   `dropped`. The filling buffer starts as a copy of the last published frame.
@@ -350,6 +350,21 @@ over `/ota`, valid on every boot. Measured on the unit:
   press, a power cut with `idle_show` on, the look itself (only the numbers were read, at minimum brightness, with no
   music: a quiet room keeps the gate closed, so the draw cost under real music is not measured), an all-night run (the
   clock's drift handling, the show-time rebases).
+
+## The home build (`--home`, `CONFIG_PRPH_HOME`)
+
+The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
+
+- **The show runs whenever the unit is powered.** `idle_show` defaults on and NVS `idle_show` is not read. The GPIO 17
+  button (a press under 600 ms) turns the show off and on; that choice is not saved, so the next power-up starts the show
+  again. A PC streaming DDP still takes over, as on the desk.
+- **2.4 A an output.** Show budget `max_ma` 4800 (2.4 A for each of the two outputs: like the desk's 8400, it counts both)
+  and `CONFIG_PRPH_GUARD_MA` 2400. Since this build, every `hybrid` build runs the per-output guard on the show's frames
+  too, not only on DDP frames (`/status` `ddp.guard` counts both).
+- Same layout as the desk: 288 pixels, LEDs 0-143 on output 1 (GPIO 16), 144-287 on output 2 (GPIO 12). The desk strip
+  is on output 2. Same mic curve (measured at the desk), brightness 0.48, 100 fps.
+- Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
+- First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
 
 ## Settings
 

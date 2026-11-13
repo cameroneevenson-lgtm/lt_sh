@@ -39,7 +39,7 @@ constexpr UBaseType_t kLedPriority = 7;  // above ddp_rx: a frame that becomes r
 constexpr int kRecvTimeoutMs = 250;
 constexpr int kMaxDrain = 64;             // datagrams per wake before the watchdog and timeout checks
 constexpr int64_t kTimeoutUs = 2'500'000;  // WLED's realtime timeout; we go black instead of to an effect
-constexpr uint32_t kGuardMa = 4200;        // per output: 4.2 A a strip on the 5 V 10 A supply (Cameron 2026-11-09; the GL-C-618WL is rated 10 A an output, 15 A total)
+constexpr uint32_t kGuardMa = CONFIG_PRPH_GUARD_MA;  // per output: 4200 on the desk's 5 V 10 A supply (Cameron 2026-11-09; the GL-C-618WL is rated 10 A an output, 15 A total), 2400 on the home unit
 constexpr uint32_t kGuardMaPerLed = 55;    // WLED's estimate: sum(r+g+b) * 55 / 765 + 1 mA per LED
 
 // DDP (http://www.3waylabs.com/ddp/), filtered as WLED filters it.
@@ -186,6 +186,8 @@ void copy_rgb(const uint8_t* src, uint32_t off, uint32_t len) {
     for (ch = 0; i < n; ++i, ++ch) dst[3 * led + kWire[ch]] = src[i];  // a partial last LED
 }
 
+}  // namespace
+
 // Per output: WLED's estimate, and an immediate clamp to kGuardMa when over (no recovery filter).
 uint32_t current_guard(uint8_t* grb) {
     uint8_t* part = grb;
@@ -208,6 +210,8 @@ uint32_t current_guard(uint8_t* grb) {
     }
     return total;
 }
+
+namespace {
 
 void reset_stream() {
     g_last_seq = 0;

@@ -6,6 +6,7 @@
 
 #include "arbiter.h"
 #include "capture.h"
+#include "ddp.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_task_wdt.h"
@@ -609,6 +610,7 @@ void draw_task(void*) {
             const int64_t t0 = esp_timer_get_time();
             const int64_t grid_us = wake0_us + static_cast<int64_t>(wake - wake0) * (1000 / configTICK_RATE_HZ) * 1000;
             const bool drawn = render_slot(grid_us, gen, k_prev, g_grb[ready ^ 1]);
+            if (drawn) ddp::current_guard(g_grb[ready ^ 1]);  // the per-output hard cap, as on DDP frames
             const int64_t t1 = esp_timer_get_time();
             if (drawn) {
                 g_t_draw.add(static_cast<uint32_t>(t1 - t0), static_cast<uint32_t>(fps));

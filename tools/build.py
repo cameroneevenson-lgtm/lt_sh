@@ -6,6 +6,7 @@
     ... tools\\build.py --never-valid        # the deliberately broken OTA test build (never marks itself valid)
     ... tools\\build.py --ddp                # the DDP receiver (desk) build: CONFIG_PRPH_DDP=y, no show
     ... tools\\build.py --hybrid             # ddp + the on-device show behind an arbiter and the GPIO 17 button
+    ... tools\\build.py --home              # hybrid for the home unit: show at every power-up, 2.4 A an output
 
 It applies `idf_tools.py export --format key-value` to a copy of this environment (the IDF tool paths, the IDF
 python venv), then runs `idf.py build` and `idf.py merge-bin` with the venv's python. Nothing is flashed.
@@ -31,12 +32,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 IDF_VERSION = "5.5.6"  # also enforced by CMakeLists.txt
 DEFAULT_IDF = Path(os.environ.get("LT_SH_IDF_PATH", r"C:\Users\athankachan\esp\v5.5.6\esp-idf"))
-VARIANTS = {  # name -> (build dir, extra sdkconfig defaults file)
+VARIANTS = {  # name -> (build dir, extra sdkconfig defaults file(s), ";"-separated, applied in order)
     "spike": ("build", None),
     "nospike": ("build_nospike", "sdkconfig.nospike"),
     "never_valid": ("build_never_valid", "sdkconfig.never_valid"),
     "ddp": ("build_ddp", "sdkconfig.ddp"),
     "hybrid": ("build_hybrid", "sdkconfig.hybrid"),
+    "home": ("build_home", "sdkconfig.hybrid;sdkconfig.home"),
 }
 
 
@@ -81,13 +83,14 @@ def main() -> int:
     g.add_argument("--never-valid", action="store_true", help="the OTA rollback test build")
     g.add_argument("--ddp", action="store_true", help="the DDP receiver (desk) build, CONFIG_PRPH_DDP=y")
     g.add_argument("--hybrid", action="store_true", help="the DDP receiver + on-device show + button, CONFIG_PRPH_HYBRID=y")
+    g.add_argument("--home", action="store_true", help="hybrid for the home unit (CONFIG_PRPH_HOME=y): show at power-up, 2.4 A")
     ap.add_argument("--clean", action="store_true", help="delete the variant's build dir first")
     ap.add_argument("--idf", type=Path, default=DEFAULT_IDF, help="ESP-IDF checkout (default %(default)s)")
     a = ap.parse_args()
 
     if os.environ.get("MSYSTEM"):
         sys.exit("run this from PowerShell or cmd: idf_tools.py refuses Git Bash / MSYS (MSYSTEM is set)")
-    variant = "nospike" if a.no_spike else "never_valid" if a.never_valid else "ddp" if a.ddp else "hybrid" if a.hybrid else "spike"
+    variant = "nospike" if a.no_spike else "never_valid" if a.never_valid else "ddp" if a.ddp else "hybrid" if a.hybrid else "home" if a.home else "spike"
     bdir_name, extra = VARIANTS[variant]
     bdir = REPO / bdir_name
     if a.clean and bdir.exists():

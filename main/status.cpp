@@ -122,6 +122,11 @@ void build(JsonW& j) {
 #else
     j.kv("hybrid", false);
 #endif
+#if CONFIG_PRPH_HOME
+    j.kv("home", true);
+#else
+    j.kv("home", false);
+#endif
     j.kv("reset_reason", reset_reason());
     j.end_obj();
     j.kv("uptime_s", static_cast<unsigned long>(esp_timer_get_time() / 1000000));
