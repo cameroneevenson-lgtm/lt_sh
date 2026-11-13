@@ -8,11 +8,14 @@ controller (Gledopto GL-C-618WL reference unit) with its own PDM microphone: no 
 - Plan, budgets, gates and the trial/revert procedure: `prph_strk/docs/ESP32_PORT_PLAN.md`.
 - Branch `wled-reference` (and this branch's history before the first lt_sh commit): upstream WLED
   `main` at 20e7a71 plus all tags, reference only. It lives on origin: `git fetch origin wled-reference`.
-- The desk unit runs the **`hybrid` build** day to day (below): the DDP receiver for the PC tray's show in place of
-  WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding), plus the real on-device show while the PC
-  is idle and `idle_show` is on.
+- The desk unit runs the **`ddp` build** day to day since 2026-11-13 (`232aacc067`): only the DDP receiver for the PC
+  tray's show, in place of WLED (`docs/DDP_RECEIVER_PLAN.md`; its "Review fixes" section is binding). No on-device show,
+  button or mic: the PC show always uses loopback, and only the home unit listens to a mic (Cameron 2026-11-13). Before
+  that it ran the `hybrid` build below (last `ef3e9f17c0`; `/ota` it to go back).
+- The home unit runs the **`home` build** (below): the on-device mic show on one 180-LED strip, no PC.
 
-Status: the `hybrid` build runs on the desk unit with the real prph_core (prph_strk `1e353ee`, 2026-11-07: one analysis, the resonator bank; mode shading, landing meter, low chords, tempo floor 67).
+Status: the `home` build runs on the home unit with the real prph_core (prph_strk `c04f880`, 2026-11-13: `Core::set_gain`
+on the song-swing core).
 The spike/nospike builds (the standalone show, `main/show.cpp`) were ported to the same Core API; `--no-spike`
 builds and links, but has not run on the unit since.
 
