@@ -31,3 +31,10 @@ project(lt_sh)
 # The melody glow is coloured, as on the PC (PRPH_GLOW_COLOUR left at its default; 2026-11-03).
 # PUBLIC for both: sizeof(Buffers), which main allocates, must be the library's.
 idf_component_get_property(lt_sh_prph_lib prph_core COMPONENT_LIB)
+
+# The home build compiles its own microphone curve (curves/home/prph_mic_curve.h, written by prph_strk's
+# tools/mic_calibrate.py --header against the home unit's own mic). BEFORE: it shadows the vendored copy for prph_core
+# and, through PUBLIC, for main (status reports its hash).
+if(CONFIG_PRPH_HOME)
+    target_include_directories(${lt_sh_prph_lib} BEFORE PUBLIC ${CMAKE_CURRENT_LIST_DIR}/curves/home)
+endif()

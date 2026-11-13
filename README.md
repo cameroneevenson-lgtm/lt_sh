@@ -362,7 +362,12 @@ The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hy
   and `CONFIG_PRPH_GUARD_MA` 2400. Since this build, every `hybrid` build runs the per-output guard on the show's frames
   too, not only on DDP frames (`/status` `ddp.guard` counts both).
 - Same layout as the desk: 288 pixels, LEDs 0-143 on output 1 (GPIO 16), 144-287 on output 2 (GPIO 12). The desk strip
-  is on output 2. Same mic curve (measured at the desk), brightness 0.48, 100 fps.
+  is on output 2. Brightness 0.48, 100 fps.
+- **Its own mic curve**, `curves/home/prph_mic_curve.h` (the build puts it ahead of the vendored copy; `/status` `curve`
+  shows its date and hash). Measured 2026-11-13 at the desk, through the desk speakers, with prph_strk's
+  `tools/mic_calibrate.py --host <ip> --play --out _runtime/mic_cal_home --header <lt_sh>/curves/home/prph_mic_curve.h`
+  (the show must be on: `/capture` is fed by the analysis task). Gain 12.44 (the desk's 22.61); noise floor at or below
+  the desk's in every band. Re-run it at home through the home speakers if the show hears the music oddly there.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
 
