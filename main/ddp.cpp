@@ -414,11 +414,13 @@ void led_task(void*) {
     }
 }
 
+#if CONFIG_PRPH_HYBRID
 // IDLE_DARK has begun (from any task): ddp_led puts a black frame on the strip.
 void request_black() {
     g_black_req = true;
     if (g_led_task != nullptr) xTaskNotifyGive(g_led_task);
 }
+#endif
 
 unsigned long u(const std::atomic<uint32_t>& a) { return static_cast<unsigned long>(a.load(std::memory_order_relaxed)); }
 }  // namespace
