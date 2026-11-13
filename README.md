@@ -370,8 +370,10 @@ The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hy
 - **Its own mic curve**, `curves/home/prph_mic_curve.h` (the build puts it ahead of the vendored copy; `/status` `curve`
   shows its date and hash). Measured 2026-11-13 at the desk, through the desk speakers, with prph_strk's
   `tools/mic_calibrate.py --host <ip> --play --out _runtime/mic_cal_home --header <lt_sh>/curves/home/prph_mic_curve.h`
-  (the show must be on: `/capture` is fed by the analysis task). Gain 12.44 (the desk's 22.61); noise floor at or below
-  the desk's in every band. Re-run it at home through the home speakers if the show hears the music oddly there.
+  (the show must be on: `/capture` is fed by the analysis task). Gain 23.71, from a second capture with the speakers at
+  Cameron's listening level (curve and floor from the first; the gain moves with the volume knob, the curve and floor do
+  not). Noise floor at or below the desk unit's in every band. Final: the unit is set and forget (no computer at home),
+  so any change is made at the desk.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
 - **One OTA watchdog reset (2026-11-13), cause not confirmed:** one `/ota` of `c1f13e297e` with the show running ended in

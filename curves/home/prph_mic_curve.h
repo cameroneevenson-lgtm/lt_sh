@@ -28,6 +28,8 @@
 // is held at its 10.8 kHz value. Nothing in the show's constants moves.
 // Measured 2026-11-13: 3 sweeps of 6 s and 10 s of pink noise at -20 dBFS.
 // Pink-noise check: worst band 10.99 dB from flat after the curve; corrected RMS -33.9 dBFS before the gain.
+// GAIN from a second capture the same day with the speakers at Cameron's listening level (sha256 1d14de7678d9d37c...):
+// its pink noise through this curve, set to -12 dBFS (gain 12.438 at the first capture's louder level). Curve and floor: the first capture.
 #pragma once
 
 namespace prph {
@@ -68,7 +70,7 @@ constexpr float MIC_FLOOR_DB[96] = {
     -115.294069f, -116.321171f, -116.378776f, -112.160684f, -109.886260f, -103.471220f, -107.978904f, -112.683106f
 };
 
-constexpr float MIC_GAIN = 12.438181f;
+constexpr float MIC_GAIN = 23.706319f;
 constexpr const char* MIC_MEASURED = "2026-11-13";
 constexpr const char* MIC_CAPTURE_SHA256 = "1cd23f3c52f1bdd0b8f6833a5e5b9e041bccc72f2e07c2e645d30491c45e630a";
 
