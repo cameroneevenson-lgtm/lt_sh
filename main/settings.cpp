@@ -52,7 +52,11 @@ Settings make_defaults() {
     s.analysis_hz = 50;  // the PC's rate; the thresholds are tuned at 50 (hop 441)
     s.mic_right_slot = false;
     s.idle_show = false;  // never on without a press (the home unit too: dark at every power-up, Cameron 2026-11-13)
+#if CONFIG_PRPH_HOME
+    s.draw_fps = 150;  // the home strip: 180 LEDs are 5.4 ms on the wire, inside 150's 6.7 ms (200's 5 ms is too short)
+#else
     s.draw_fps = 100;
+#endif
     s.brightness = 0.48f;  // the PC's live look ([wled] brightness = 0.48: 0.35 lifted to carry the bar swell, 2026-11-05)
     s.silence_gate = true;
     return s;

@@ -367,8 +367,9 @@ The second GL-C-618WL, for ONE 180-LED COB strip at home on a 3 A supply (Camero
 - **One strip, 180 LEDs, 2.7 A.** `n_leds` 180 + 0, `n_virtual` 180: the whole picture drawn at the strip's length (as
   the PC's mono show draws one picture per strip), and output 2 (GPIO 12) sends the same LEDs as output 1 (GPIO 16), so
   the strip works on either. The show's limiter `max_ma` 2700 and the hard guard `CONFIG_PRPH_GUARD_MA` 2700 both count
-  that one strip. Every `hybrid` build runs the guard on the show's frames too, not only on DDP frames. Brightness 0.48,
-  100 fps.
+  that one strip. Every `hybrid` build runs the guard on the show's frames too, not only on DDP frames. Brightness 0.48.
+- **150 fps** (default in this build): 180 LEDs take 5.4 ms on the wire, inside 150's 6.7 ms; 200 (5 ms) cannot fit.
+  Measured 2026-11-13, 30 s lit: 151 drawn/s, 3 late, draw 2.5 ms avg / 3.6 max, refresh 5.5 ms max.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
 - **One OTA watchdog reset (2026-11-13), cause not confirmed:** one `/ota` of `c1f13e297e` with the show running ended in
