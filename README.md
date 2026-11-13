@@ -370,6 +370,8 @@ The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hy
   the desk's in every band. Re-run it at home through the home speakers if the show hears the music oddly there.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
+- **Open (2026-11-13):** one `/ota` of `c1f13e297e` with the show running ended in a `task_wdt` reset mid-transfer (no reply,
+  old image kept, no console captured); the retry, also with the show running, went through. Cause not found.
 
 ## Settings
 
