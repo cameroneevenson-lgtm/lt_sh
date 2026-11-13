@@ -22,6 +22,9 @@ bool start();
 void status_json(JsonW& j);
 // Ask the analysis task to zero the per-stage max and means (POST /profile/reset), after its next analysis.
 void profile_reset();
+// The mic gain for the show (prph::Core::set_gain), applied by the analysis task before its next hop; a request made
+// while the show is parked waits for the next start. From the button (home build).
+void request_gain(float gain);
 
 }  // namespace hybrid_show
 }  // namespace lt

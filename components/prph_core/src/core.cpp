@@ -138,6 +138,12 @@ int64_t Core::lap(Stage s, int64_t since) {
     return now;
 }
 
+void Core::set_gain(float gain) {
+    if (!(gain > 0.0f)) return;
+    bank_.set_gain(gain);
+    cfg_.gain = gain;
+}
+
 // The raw samples into the bank (the gain and the curve are its readout's; the gate reads its raw powers).
 void Core::feed(const float* samples, size_t n) {
     if (buf_ == nullptr) return;

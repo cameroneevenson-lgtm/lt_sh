@@ -102,6 +102,9 @@ public:
     bool init(int rate, const float* curve, float gain);
     // The readout's curve (at res_bin_hz(0 .. n_bins() - 1)) and gain anew; the state is kept.
     void set_readout(const float* curve, float gain);
+    // The mic gain alone anew (the curve and the state are kept): the readout's magnitudes, band weights and rms move
+    // with it; the raw powers (the silence gate's) do not.
+    void set_gain(float gain);
     // Every state, the counter and the readouts zero.
     void restart();
     // Raw samples (-1..1, before the gain), any chunking.

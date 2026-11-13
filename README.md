@@ -359,9 +359,11 @@ over `/ota`, valid on every boot. Measured on the unit:
 
 The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
 
-- **Dark at every power-up; the button runs the show.** NVS `idle_show` is neither read nor written. The GPIO 17 button
-  (a press under 600 ms) turns the show on and off; the choice is not saved, so every power-up starts dark (Cameron
-  2026-11-13, after a first image that started the show at power-up). A PC streaming DDP still takes over, as on the desk.
+- **Dark at every power-up; the button steps the mic gain.** Each short press (under 600 ms; polled every 10 ms,
+  50 ms debounce) goes one step round off -> -12 -> -6 -> 0 -> +6 -> +12 dB -> off, around the calibrated gain (more gain
+  = more sensitive to quiet music). Applied live through `prph::Core::set_gain` (the silence gate reads raw powers, so it
+  does not move). Not saved: every power-up is dark. `/status` `hybrid.button.level` / `level_db`, `hybrid.show.gain`;
+  `POST /button` = a press, `?set=1` = level 3 (the calibrated gain), `?set=0` = off. NVS `idle_show` is not used.
 - **2.4 A an output.** Show budget `max_ma` 4800 (2.4 A for each of the two outputs: like the desk's 8400, it counts both)
   and `CONFIG_PRPH_GUARD_MA` 2400. Since this build, every `hybrid` build runs the per-output guard on the show's frames
   too, not only on DDP frames (`/status` `ddp.guard` counts both).

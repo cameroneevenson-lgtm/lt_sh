@@ -132,6 +132,8 @@ constexpr int kProfFeedSum = prph::kStageCount;
 constexpr int kProfAnalyseSum = prph::kStageCount + 1;
 constexpr int kProfRows = prph::kStageCount + 2;
 Timing g_t_stage[kProfRows];
+std::atomic<float> g_gain_req{0.0f};  // > 0: a gain for the analysis task to apply (request_gain)
+std::atomic<float> g_gain_now{0.0f};  // the core's gain, as last applied
 std::atomic<bool> g_prof_reset{false};  // POST /profile/reset: honoured by the analysis task, which owns the Timings
 std::atomic<uint32_t> g_draw_late{0};     // iterations that overran the period (the next wake was already due)
 std::atomic<uint32_t> g_draw_skipped{0};  // show-time slots never drawn (the clock moved on by more than one)
@@ -411,6 +413,11 @@ void analyse_task(void*) {
 #endif
             const int64_t t0 = esp_timer_get_time();
             for (size_t i = 0; i < hop; ++i) g_samples[i] = static_cast<float>(g_raw[i]) * (1.0f / 32768.0f);
+            const float gq = g_gain_req.exchange(0.0f);
+            if (gq > 0.0f) {
+                core.set_gain(gq);
+                g_gain_now.store(core.config().gain, std::memory_order_relaxed);
+            }
             core.feed(g_samples, hop);
             core.analyse(g_out);
             const int64_t ready = esp_timer_get_time();
@@ -692,6 +699,10 @@ bool start() {
     return true;
 }
 
+void request_gain(float gain) {
+    if (gain > 0.0f) g_gain_req.store(gain, std::memory_order_relaxed);
+}
+
 void profile_reset() { g_prof_reset.store(true, std::memory_order_relaxed); }
 
 void status_json(JsonW& j) {
@@ -706,6 +717,8 @@ void status_json(JsonW& j) {
         j.kv("n_leds", g_core->n_leds());
         j.kvf("brightness", c.brightness, 3);
         j.kv("silence_gate", c.silence_gate);
+        const float g = g_gain_now.load(std::memory_order_relaxed);
+        j.kvf("gain", g > 0.0f ? g : c.gain, 3);
     }
     j.kv("runs", static_cast<unsigned long>(g_runs.load()));
     j.kv("analysing", g_analysing.load());

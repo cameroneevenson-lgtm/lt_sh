@@ -1,6 +1,7 @@
 #include "button.h"
 
 #include <atomic>
+#include <cmath>
 
 #include "arbiter.h"
 #include "driver/gpio.h"
@@ -8,7 +9,9 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hybrid_show.h"
 #include "jsonw.h"
+#include "sdkconfig.h"
 #include "settings.h"
 
 namespace lt::button {
@@ -32,6 +35,30 @@ void apply(bool on) {
     ESP_LOGI(TAG, "idle_show -> %d", on ? 1 : 0);
 }
 
+#if CONFIG_PRPH_HOME
+// The home unit's cycle (Cameron 2026-11-13): off -> five mic gains, each press more sensitive, -> off. Level 0 is off;
+// levels 1..5 are the calibrated gain (settings gain) times these dB. Dark at power-up (level 0); not saved.
+constexpr float kLevelDb[5] = {-12.0f, -6.0f, 0.0f, 6.0f, 12.0f};
+std::atomic<int> g_level{0};
+
+void set_level(int level) {
+    g_level = level;
+    if (level > 0) {
+        const float gain = settings().gain * std::pow(10.0f, kLevelDb[level - 1] / 20.0f);
+        hybrid_show::request_gain(gain);  // before the show starts, so its first hop has it
+        ESP_LOGI(TAG, "level %d: gain %.2f (%+.0f dB)", level, static_cast<double>(gain),
+                 static_cast<double>(kLevelDb[level - 1]));
+    } else {
+        ESP_LOGI(TAG, "level 0: off");
+    }
+    if ((level > 0) != arbiter::idle_show()) apply(level > 0);
+}
+
+void press() { set_level((g_level.load() + 1) % 6); }
+#else
+void press() { apply(!arbiter::idle_show()); }
+#endif
+
 void task(void*) {
     const int pin = pins().button;
     gpio_config_t io = {};
@@ -48,7 +75,15 @@ void task(void*) {
         if (xTaskNotifyWait(0, 0xFFFFFFFFu, &cmd, pdMS_TO_TICKS(kPollMs)) == pdTRUE) {
             const Cmd c = static_cast<Cmd>(cmd - 1);
             g_injected.fetch_add(1, std::memory_order_relaxed);
+#if CONFIG_PRPH_HOME
+            if (c == Cmd::Flip) {
+                press();
+            } else {
+                set_level(c == Cmd::On ? 3 : 0);  // on = the calibrated gain
+            }
+#else
             apply(c == Cmd::Flip ? !arbiter::idle_show() : c == Cmd::On);
+#endif
         }
         const bool raw = gpio_get_level(static_cast<gpio_num_t>(pin)) == 0;
         if (raw == stable) {
@@ -64,7 +99,7 @@ void task(void*) {
             t_down = now;
         } else if (now - t_down < kLongUs) {
             g_presses.fetch_add(1, std::memory_order_relaxed);
-            apply(!arbiter::idle_show());
+            press();
         } else {
             g_long_presses.fetch_add(1, std::memory_order_relaxed);
             ESP_LOGI(TAG, "long press (%lld ms): reserved, nothing done", static_cast<long long>((now - t_down) / 1000));
@@ -91,6 +126,11 @@ void status_json(JsonW& j) {
     j.kv("long_presses", static_cast<unsigned long>(g_long_presses.load()));
     j.kv("injected", static_cast<unsigned long>(g_injected.load()));
     j.kv("nvs_errors", static_cast<unsigned long>(g_nvs_errors.load()));
+#if CONFIG_PRPH_HOME
+    const int level = g_level.load();
+    j.kv("level", level);
+    if (level > 0) j.kvf("level_db", kLevelDb[level - 1], 0);
+#endif
     j.end_obj();
 }
 

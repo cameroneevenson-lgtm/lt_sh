@@ -184,6 +184,16 @@ void mic_curve_at(const float* curve, int n_bands, float lo_hz, float hi_hz, con
     }
 }
 
+void Resonators::set_gain(float gain) {
+    if (!(gain > 0.0f) || gain == gain_) return;
+    const double r = static_cast<double>(gain) / static_cast<double>(gain_);
+    for (int k = 0; k < n_bins_; ++k) {
+        rg_[k] = static_cast<float>(static_cast<double>(rg_[k]) * r);
+        band_w_[k] = static_cast<float>(static_cast<double>(band_w_[k]) * r * r);
+    }
+    gain_ = gain;
+}
+
 void Resonators::set_readout(const float* curve, float gain) {
     gain_ = gain;
     int in_band[kResSubBands] = {};

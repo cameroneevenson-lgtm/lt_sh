@@ -144,6 +144,10 @@ public:
     // A fresh show (the Python's `_ears()`): show time 0, every analyser, clock and draw state as new. Keeps the tables.
     void restart();
 
+    // The mic gain anew (Config::gain, the bank's readout), e.g. from a button; everything else is kept, the show runs on.
+    // Call it between hops on the task that feeds and analyses. The silence gate reads the raw powers: it does not move.
+    void set_gain(float gain);
+
     // Samples (-1..1) in any chunking, raw into the bank (the gain is its readout's).
     void feed(const float* samples, size_t n);
     // One analysis step (1 / analysis_hz s) on what was fed; `out` gets its Features (Features.t its show time).
