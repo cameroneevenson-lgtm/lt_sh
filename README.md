@@ -355,9 +355,9 @@ over `/ota`, valid on every boot. Measured on the unit:
 
 The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
 
-- **The show runs whenever the unit is powered.** `idle_show` defaults on and NVS `idle_show` is not read. The GPIO 17
-  button (a press under 600 ms) turns the show off and on; that choice is not saved, so the next power-up starts the show
-  again. A PC streaming DDP still takes over, as on the desk.
+- **Dark at every power-up; the button runs the show.** NVS `idle_show` is neither read nor written. The GPIO 17 button
+  (a press under 600 ms) turns the show on and off; the choice is not saved, so every power-up starts dark (Cameron
+  2026-11-13, after a first image that started the show at power-up). A PC streaming DDP still takes over, as on the desk.
 - **2.4 A an output.** Show budget `max_ma` 4800 (2.4 A for each of the two outputs: like the desk's 8400, it counts both)
   and `CONFIG_PRPH_GUARD_MA` 2400. Since this build, every `hybrid` build runs the per-output guard on the show's frames
   too, not only on DDP frames (`/status` `ddp.guard` counts both).

@@ -36,13 +36,13 @@ menu "lt_sh"
             test hook for the button. Defines PRPH_HYBRID=1 for the main component.
 
     config PRPH_HOME
-        bool "Home unit: the mic show at every power-up, 2.4 A an output"
+        bool "Home unit: the mic show on the button, dark at every power-up, 2.4 A an output"
         depends on PRPH_HYBRID
         default n
         help
-            The hybrid build for the home controller (tools/build.py --home): the on-device show runs whenever
-            the unit is powered and no PC is streaming; the GPIO 17 button turns it off and on until the next
-            power-up (the choice is not saved). Show budget 4800 mA (2.4 A for each of the two outputs) and the
+            The hybrid build for the home controller (tools/build.py --home): every power-up is dark; the GPIO 17
+            button turns the on-device show on and off (while no PC is streaming) until the next power-up (the
+            choice is not saved). Show budget 4800 mA (2.4 A for each of the two outputs) and the
             per-output guard at 2400 mA. Hostname lt-sh-home.
 
     config PRPH_GUARD_MA

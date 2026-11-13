@@ -45,11 +45,7 @@ Settings make_defaults() {
     s.gain = prph::MIC_GAIN;
     s.analysis_hz = 50;  // the PC's rate; the thresholds are tuned at 50 (hop 441)
     s.mic_right_slot = false;
-#if CONFIG_PRPH_HOME
-    s.idle_show = true;  // the home unit: the show runs whenever it is powered (Cameron 2026-11-13)
-#else
-    s.idle_show = false;  // never on without a press
-#endif
+    s.idle_show = false;  // never on without a press (the home unit too: dark at every power-up, Cameron 2026-11-13)
     s.draw_fps = 100;
     s.brightness = 0.48f;  // the PC's live look ([wled] brightness = 0.48: 0.35 lifted to carry the bar swell, 2026-11-05)
     s.silence_gate = true;
@@ -114,7 +110,7 @@ void settings_load() {
         get_i32(h, "an_hz", 25, 50, s.analysis_hz);
         get_bool(h, "mic_right", s.mic_right_slot);
 #if !CONFIG_PRPH_HOME
-        get_bool(h, "idle_show", s.idle_show);  // the home unit ignores it: every power-up starts the show
+        get_bool(h, "idle_show", s.idle_show);  // the home unit ignores it: every power-up is dark
 #endif
         get_i32(h, "draw_fps", 10, 200, s.draw_fps);
         get_float(h, "bright", 0.0f, 1.0f, s.brightness);
