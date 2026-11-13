@@ -32,11 +32,17 @@ constexpr Pins kPins = {
 
 Settings make_defaults() {
     Settings s{};
+#if CONFIG_PRPH_HOME
+    s.n_leds[0] = 180;  // the home unit: ONE 180-LED COB strip (Cameron 2026-11-13), the whole picture drawn at its
+    s.n_leds[1] = 0;    // 180 pixels (as the PC's mono show draws one picture per strip), sent out of both outputs alike
+    s.n_virtual = 180;  // (leds.cpp), so the strip works on either
+#else
     s.n_leds[0] = 144;  // one logical strip of 288 across the two outputs
     s.n_leds[1] = 144;
     s.n_virtual = 288;  // the PC renders every pixel (esp_profile's PC_PROFILE virtual=0): one picture LED 0..287
+#endif
 #if CONFIG_PRPH_HOME
-    s.max_ma = 4800.0f;  // the home unit: 2.4 A for each of the two outputs (Cameron 2026-11-13); the guard holds each output to 2.4 A
+    s.max_ma = 2700.0f;  // the home unit: its one strip at 2.7 A on a 3 A supply (Cameron 2026-11-13); the guard holds it to 2.7 A too
 #else
     s.max_ma = 8400.0f;  // 4.2 A for each of the two outputs on the 5 V 10 A supply (Cameron 2026-11-09); the guard holds each output to 4.2 A
 #endif

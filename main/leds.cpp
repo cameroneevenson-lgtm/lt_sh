@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "jsonw.h"
+#include "sdkconfig.h"
 #include "settings.h"
 
 namespace lt::leds {
@@ -29,7 +30,8 @@ constexpr size_t kMemSymbols = 128;
 
 rmt_channel_handle_t g_chan[2] = {nullptr, nullptr};
 rmt_encoder_handle_t g_enc[2] = {nullptr, nullptr};
-int g_n[2] = {0, 0};
+int g_n[2] = {0, 0};     // the logical strip: LEDs 0..n0-1, then n1
+int g_tx_n[2] = {0, 0};  // LEDs each output sends (home: output 2 repeats output 1)
 bool g_ok = false;
 std::atomic<bool> g_ready{false};
 SemaphoreHandle_t g_tx_lock = nullptr;  // the strip: held across a transmit and its wait
@@ -78,8 +80,13 @@ bool init() {
     g_ok = true;
     for (int i = 0; i < 2; ++i) {
         g_n[i] = s.n_leds[i];
-        if (g_n[i] > 0 && !make_channel(i, p.led[i])) g_ok = false;
+        g_tx_n[i] = g_n[i];
     }
+#if CONFIG_PRPH_HOME
+    g_tx_n[1] = g_n[0];  // the home unit's one strip: output 2 carries the same LEDs as output 1 (settings n_leds 180 + 0)
+#endif
+    for (int i = 0; i < 2; ++i)
+        if (g_tx_n[i] > 0 && !make_channel(i, p.led[i])) g_ok = false;
     if (p.relay >= 0) {  // the board switches the strip's power through this pin, as WLED's relay does: on for good
         gpio_config_t io = {};
         io.pin_bit_mask = 1ULL << p.relay;
@@ -88,8 +95,8 @@ bool init() {
         ESP_LOGI(TAG, "LED power relay on GPIO %d: on", p.relay);
     }
     g_ready = true;
-    ESP_LOGI(TAG, "outputs: GPIO %d x %d LEDs, GPIO %d x %d LEDs (one strip of %d)%s", p.led[0], g_n[0], p.led[1],
-             g_n[1], g_n[0] + g_n[1], g_ok ? "" : " -- INIT FAILED");
+    ESP_LOGI(TAG, "outputs: GPIO %d x %d LEDs, GPIO %d x %d LEDs (one strip of %d)%s", p.led[0], g_tx_n[0], p.led[1],
+             g_tx_n[1], g_n[0] + g_n[1], g_ok ? "" : " -- INIT FAILED");
     return g_ok;
 }
 
@@ -102,17 +109,17 @@ bool transmit(const uint8_t* grb) {
     tx.loop_count = 0;
     tx.flags.eot_level = 0;
     bool ok = true;
-    const uint8_t* part[2] = {grb, grb + 3 * g_n[0]};
+    const uint8_t* part[2] = {grb, g_n[1] > 0 ? grb + 3 * g_n[0] : grb};  // no second strip: output 2 repeats output 1
     for (int i = 0; i < 2; ++i) {
-        if (g_chan[i] == nullptr || g_n[i] == 0) continue;
-        if (rmt_transmit(g_chan[i], g_enc[i], part[i], static_cast<size_t>(3 * g_n[i]), &tx) != ESP_OK) ok = false;
+        if (g_chan[i] == nullptr || g_tx_n[i] == 0) continue;
+        if (rmt_transmit(g_chan[i], g_enc[i], part[i], static_cast<size_t>(3 * g_tx_n[i]), &tx) != ESP_OK) ok = false;
     }
     return ok;
 }
 
 bool wait_done(bool ok) {
     for (int i = 0; i < 2; ++i) {
-        if (g_chan[i] == nullptr || g_n[i] == 0) continue;
+        if (g_chan[i] == nullptr || g_tx_n[i] == 0) continue;
         if (rmt_tx_wait_all_done(g_chan[i], 50) != ESP_OK) ok = false;
     }
     const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - g_tx_t0);
@@ -167,7 +174,7 @@ void status_json(JsonW& j) {
     for (int i = 0; i < 2; ++i) {
         j.obj();
         j.kv("gpio", p.led[i]);
-        j.kv("n", g_n[i]);
+        j.kv("n", g_tx_n[i]);
         j.end_obj();
     }
     j.end_arr();

@@ -36,21 +36,21 @@ menu "lt_sh"
             test hook for the button. Defines PRPH_HYBRID=1 for the main component.
 
     config PRPH_HOME
-        bool "Home unit: the mic show on the button, dark at every power-up, 2.4 A an output"
+        bool "Home unit: the mic show on the button, dark at every power-up, 2.7 A an output"
         depends on PRPH_HYBRID
         default n
         help
             The hybrid build for the home controller (tools/build.py --home): every power-up is dark; the GPIO 17
             button turns the on-device show on and off (while no PC is streaming) until the next power-up (the
-            choice is not saved). Show budget 4800 mA (2.4 A for each of the two outputs) and the
-            per-output guard at 2400 mA. Hostname lt-sh-home.
+            choice is not saved). Show budget 5400 mA (2.7 A for each of the two outputs) and the
+            per-output guard at 2700 mA; 180 LEDs an output. Hostname lt-sh-home.
 
     config PRPH_GUARD_MA
         int "Per-output current guard (mA), DDP frames and the on-device show"
-        default 2400 if PRPH_HOME
+        default 2700 if PRPH_HOME
         default 4200
         help
             WLED's estimate, sum(r+g+b) * 55 / 765 + 1 mA per LED, clamped at once to this on each output.
-            4200 on the desk's 5 V 10 A supply (Cameron 2026-11-09); 2400 on the home unit.
+            4200 on the desk's 5 V 10 A supply (Cameron 2026-11-09); 2700 on the home unit.
 
 endmenu

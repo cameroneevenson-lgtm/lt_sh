@@ -79,7 +79,7 @@ HTTP. The mic, `/capture` and the benchmarks stay compiled but idle.
   any type other than 0x00/0x01/0x0B, a datagram shorter than its header + length), and anything from outside
   the unit's own subnet. It copies RGB into GRB wire order at the byte offset, clamped to 3 x LED count.
 - A frame is shown only on a PUSH whose packets ran contiguously from offset 0; anything else counts as
-  `incomplete`. Before it is handed over, each output is clamped to `CONFIG_PRPH_GUARD_MA` (4200 mA; 2400 in the home build) (WLED's estimate,
+  `incomplete`. Before it is handed over, each output is clamped to `CONFIG_PRPH_GUARD_MA` (4200 mA; 2700 in the home build) (WLED's estimate,
   `sum(r+g+b) * 55 / 765 + 1` mA per LED, scaled by `limit*255/total + 1` over 256, no recovery filter).
 - Three buffers: one transmitting, one ready, one filling. A ready frame replaced before `ddp_led` took it is
   `dropped`. The filling buffer starts as a copy of the last published frame.
@@ -357,25 +357,18 @@ over `/ota`, valid on every boot. Measured on the unit:
 
 ## The home build (`--home`, `CONFIG_PRPH_HOME`)
 
-The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
+The second GL-C-618WL, for ONE 180-LED COB strip at home on a 3 A supply (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
 
 - **Dark at every power-up; the button steps the mic gain.** Each short press (under 600 ms; polled every 10 ms,
   50 ms debounce) goes one step round off -> -12 -> -6 -> 0 -> +6 -> +12 dB -> off, around the calibrated gain (more gain
   = more sensitive to quiet music). Applied live through `prph::Core::set_gain` (the silence gate reads raw powers, so it
   does not move). Not saved: every power-up is dark. `/status` `hybrid.button.level` / `level_db`, `hybrid.show.gain`;
   `POST /button` = a press, `?set=1` = level 3 (the calibrated gain), `?set=0` = off. NVS `idle_show` is not used.
-- **2.4 A an output.** Show budget `max_ma` 4800 (2.4 A for each of the two outputs: like the desk's 8400, it counts both)
-  and `CONFIG_PRPH_GUARD_MA` 2400. Since this build, every `hybrid` build runs the per-output guard on the show's frames
-  too, not only on DDP frames (`/status` `ddp.guard` counts both).
-- Same layout as the desk: 288 pixels, LEDs 0-143 on output 1 (GPIO 16), 144-287 on output 2 (GPIO 12). The desk strip
-  is on output 2. Brightness 0.48, 100 fps.
-- **Its own mic curve**, `curves/home/prph_mic_curve.h` (the build puts it ahead of the vendored copy; `/status` `curve`
-  shows its date and hash). Measured 2026-11-13 at the desk, through the desk speakers, with prph_strk's
-  `tools/mic_calibrate.py --host <ip> --play --out _runtime/mic_cal_home --header <lt_sh>/curves/home/prph_mic_curve.h`
-  (the show must be on: `/capture` is fed by the analysis task). Gain 23.71, from a second capture with the speakers at
-  Cameron's listening level (curve and floor from the first; the gain moves with the volume knob, the curve and floor do
-  not). Noise floor at or below the desk unit's in every band. Final: the unit is set and forget (no computer at home),
-  so any change is made at the desk.
+- **One strip, 180 LEDs, 2.7 A.** `n_leds` 180 + 0, `n_virtual` 180: the whole picture drawn at the strip's length (as
+  the PC's mono show draws one picture per strip), and output 2 (GPIO 12) sends the same LEDs as output 1 (GPIO 16), so
+  the strip works on either. The show's limiter `max_ma` 2700 and the hard guard `CONFIG_PRPH_GUARD_MA` 2700 both count
+  that one strip. Every `hybrid` build runs the guard on the show's frames too, not only on DDP frames. Brightness 0.48,
+  100 fps.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
 - **One OTA watchdog reset (2026-11-13), cause not confirmed:** one `/ota` of `c1f13e297e` with the show running ended in

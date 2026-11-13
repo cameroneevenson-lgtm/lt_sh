@@ -1,4 +1,4 @@
 # Overlay for tools/build.py --home, applied after sdkconfig.hybrid: the home controller. Dark at every power-up, the
-# button turns the mic show on and off (not saved), 2.4 A an output.
+# button steps the mic show through five gains and off (not saved), 2.7 A an output, 180 LEDs an output.
 CONFIG_PRPH_HOME=y
 CONFIG_LWIP_LOCAL_HOSTNAME="lt-sh-home"
