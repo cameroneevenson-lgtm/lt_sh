@@ -27,6 +27,10 @@ public:
     void arr(const char* key = nullptr) { open(key, '['); }
     void end_obj() { close('}'); }
     void end_arr() { close(']'); }
+    void null(const char* key) {
+        sep(key);
+        raw("null");
+    }
 
     void kv(const char* key, const char* s) {
         sep(key);

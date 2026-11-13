@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "show.h"
 #include "status.h"
+#include "wdt_note.h"
 
 namespace {
 const char* TAG = "lt_sh";
@@ -36,6 +37,7 @@ void init_nvs() {
 }  // namespace
 
 extern "C" void app_main(void) {
+    lt::wdt_note::take_at_boot();  // first: the record of a task watchdog reset, before anything can overwrite it
     lt::heap_mark("boot");
     ESP_LOGI(TAG, "lt_sh, prph_core %.10s", PRPH_CORE_COMMIT);
     lt::ota::log_boot_state();

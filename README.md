@@ -153,6 +153,10 @@ timeout) plus the on-device show behind an arbiter (`main/arbiter.*`, `button.*`
   wide hits, inertia and the melody glow are always on and no longer settings; `dither`, `dither_lock`, `beat_blend`, `spark_width`, `colour_hits` and `clear_hits` are now a 400 / "nothing to set". `/status` `settings` and `hybrid.show.*` list what is left.
   **Behaviour change:** the melody glow used to be off by default on the device (NVS `mel_glow`); it is now always drawn, warm white (`PRPH_GLOW_COLOUR=0`). `render_check` renders the one look.
 - **OTA valid** only once the LEDs are initialised, the DDP socket is bound and the first frame has been shown.
+- **`fw.last_wdt`** (`main/wdt_note.*`, every build): after a task watchdog reset, what the watchdog reported, kept in RTC
+  memory across the reset: `missed` (the watched tasks that did not reset it, as the IDF prints on the console), the
+  task running on each core, `uptime_ms`, and `ota_busy` / `ota_received`. Also logged once at boot; `null` otherwise.
+  **`POST /wdt_test`** (hybrid, local subnet only) holds core 0 for 7 s from httpd to prove it (`missed`: `IDLE0 (CPU 0)`).
 - **`POST /profile/reset`** (local subnet only) zeroes the max and 1 s means of `/status` `hybrid.show.stages_us` (the analysis task does it after its next analysis). `hybrid.show.events`: the last 8 analyses over 15 ms and the last 8 late draw iterations (over the wake period: 10 ms at 100 fps, 6 ms at 150; `draw_over_us`), each with its own run time against its wall time and what else ran on its core meanwhile (run-time stats); an analysis event names the three stages furthest over their last-second average, a draw event its segments (lock, begin, render, transmit wait) and the content rendered (ticks, echoes, mood, hit, crash); with counts by kind and cause, and per stage how often it ran over twice its average. `/status` `tasks`: every task's core, priority, run time since boot (`now_us` is the counter), so two polls give each core's idle share, and `stack_free` (bytes never used since boot).
 - **IRAM** (`main/linker.lf`): the hot prph_core objects, the draw-side interpolator and core, libm's float `expf`/`powf`/`logf`/`sqrtf`, libgcc's `__divsf3` (the ESP32 has no float divide instruction) are linked into IRAM (since prph_core 367daea, W6, `sinf`/`cosf`/`floorf` run per frame, not per pixel, and are back in flash); FreeRTOS's and the heap's non-ISR functions run from flash to make room (`sdkconfig.hybrid`). Keep at least 8 KB of IRAM free (the build prints it).
 - **History:** the esp-dsp FFT backend (`PRPH_FFT_BACKEND=1`, `fft_check` at boot) was removed 2026-11-06 with prph_core M6; the one analysis is the resonator bank, so there is no FFT to check.
@@ -370,8 +374,12 @@ The second GL-C-618WL, for a 144-LED strip at home (Cameron 2026-11-13): the `hy
   the desk's in every band. Re-run it at home through the home speakers if the show hears the music oddly there.
 - Hostname `lt-sh-home`; `/status` `fw.home` is true. With no Ethernet it runs as is; USB-C is then the update path.
 - First flash over USB-C only (the merged image at 0x0); `/ota` works once lt_sh is on it.
-- **Open (2026-11-13):** one `/ota` of `c1f13e297e` with the show running ended in a `task_wdt` reset mid-transfer (no reply,
-  old image kept, no console captured); the retry, also with the show running, went through. Cause not found.
+- **One OTA watchdog reset (2026-11-13), cause not confirmed:** one `/ota` of `c1f13e297e` with the show running ended in
+  a `task_wdt` reset mid-transfer (no reply, old image kept, no console captured). Eleven retries did not repeat it: show on,
+  the gate forced open (`silence_gate=0`), after 40 s captures, and into a slot still holding WLED's bytes (that erase
+  took 9.1 s against 7.7). `/wdt_test` showed that one task at httpd's priority holding core 0 for 5 s starves IDLE0
+  even with the show's analysis running, which is what an OTA loop that never blocks would do, so the loop now waits one
+  tick per chunk (a precaution: the upload takes about 9 s). If it happens again, `fw.last_wdt` names the task.
 
 ## Settings
 

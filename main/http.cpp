@@ -12,6 +12,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "mic.h"
 #include "ota.h"
@@ -36,6 +37,7 @@ esp_err_t get_root(httpd_req_t* req) {
 #if CONFIG_PRPH_HYBRID
                               "POST /button[?set=0|1]  TEST: the same flip as a button press (idle_show), local subnet only\n"
                               "POST /profile/reset  zero the per-stage max/means in /status show.stages_us, local subnet only\n"
+                              "POST /wdt_test      TEST: hold core 0 for 7 s so the task watchdog resets the unit, local subnet only\n"
 #endif
 #if CONFIG_PRPH_DDP
                               "UDP  4048           DDP receiver: RGB frames, shown on PUSH (/status \"ddp\")\n"
@@ -165,6 +167,21 @@ esp_err_t post_profile_reset(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_sendstr(req, "queued; read /status show.stages_us\n");
 }
+
+// POST /wdt_test: the test for wdt_note. httpd (priority 5, core 0) spins for 7 s without blocking, so IDLE0 never
+// runs, the task watchdog (5 s) fires and the unit resets; /status fw.last_wdt then names IDLE0. Local subnet only.
+esp_err_t post_wdt_test(httpd_req_t* req) {
+    if (!peer_is_local(req)) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "local subnet only");
+    }
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr(req, "holding core 0 for 7 s: the task watchdog resets the unit; then read /status fw.last_wdt\n");
+    ESP_LOGW(TAG, "wdt_test: holding core 0 for 7 s");
+    const int64_t end = esp_timer_get_time() + 7'000'000;
+    while (esp_timer_get_time() < end) esp_rom_delay_us(100);
+    return ESP_OK;  // not reached: the watchdog resets first
+}
 #endif
 
 esp_err_t get_capture(httpd_req_t* req) {
@@ -248,6 +265,7 @@ bool start() {
         {.uri = "/button", .method = HTTP_POST, .handler = post_button, .user_ctx = nullptr},
         {.uri = "/profile/reset", .method = HTTP_POST, .handler = post_profile_reset, .user_ctx = nullptr},
         {.uri = "/settings", .method = HTTP_POST, .handler = post_settings, .user_ctx = nullptr},
+        {.uri = "/wdt_test", .method = HTTP_POST, .handler = post_wdt_test, .user_ctx = nullptr},
 #endif
     };
     for (const httpd_uri_t& u : uris) httpd_register_uri_handler(g_server, &u);

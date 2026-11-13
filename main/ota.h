@@ -17,6 +17,9 @@ esp_err_t handle_post(httpd_req_t* req);
 // which restarts itself instead). Safe to call more than once.
 void mark_valid_once();
 void status_json(JsonW& j);
+// For the task watchdog's record (wdt_note): an upload in progress, and its bytes so far.
+bool busy();
+unsigned long received();
 
 }  // namespace ota
 }  // namespace lt

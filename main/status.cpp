@@ -30,6 +30,7 @@
 #include "sdkconfig.h"
 #include "settings.h"
 #include "show.h"
+#include "wdt_note.h"
 
 namespace lt::status {
 
@@ -128,6 +129,7 @@ void build(JsonW& j) {
     j.kv("home", false);
 #endif
     j.kv("reset_reason", reset_reason());
+    wdt_note::status_json(j);  // last_wdt: what the task watchdog reported, if it caused this boot
     j.end_obj();
     j.kv("uptime_s", static_cast<unsigned long>(esp_timer_get_time() / 1000000));
 

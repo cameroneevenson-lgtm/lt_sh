@@ -173,6 +173,10 @@ esp_err_t handle_post(httpd_req_t* req) {
         }
         got += static_cast<size_t>(n);
         g_received = got;
+        // One tick per chunk (about 0.15 s over a whole image): over 100 Mbit the next chunk is always waiting, so
+        // without it this loop (httpd, priority 5) and the show's analysis (6) can hold core 0 for the whole upload
+        // and IDLE0 never feeds the task watchdog. A precaution: the one OTA reset seen (2026-11-13) was not reproduced.
+        vTaskDelay(1);
     }
     free(buf);
     esp_err_t err = esp_ota_end(h);  // verifies the image (segments, SHA-256, chip)
@@ -193,6 +197,9 @@ esp_err_t handle_post(httpd_req_t* req) {
     restart_soon(500);
     return ESP_OK;
 }
+
+bool busy() { return g_busy.load(); }
+unsigned long received() { return g_received.load(); }
 
 void status_json(JsonW& j) {
     const esp_partition_t* run = esp_ota_get_running_partition();
