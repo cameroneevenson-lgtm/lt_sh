@@ -362,11 +362,16 @@ over `/ota`, valid on every boot. Measured on the unit:
 
 The second GL-C-618WL, for ONE 180-LED COB strip at home on a 3 A supply (Cameron 2026-11-13): the `hybrid` build with `sdkconfig.home` on top.
 
-- **Dark at every power-up; the button steps the mic gain.** Each short press (under 600 ms; polled every 10 ms,
-  50 ms debounce) goes one step round off -> -12 -> -6 -> 0 -> +6 -> +12 dB -> off, around the calibrated gain (more gain
-  = more sensitive to quiet music). Applied live through `prph::Core::set_gain` (the silence gate reads raw powers, so it
-  does not move). Not saved: every power-up is dark. `/status` `hybrid.button.level` / `level_db`, `hybrid.show.gain`;
-  `POST /button` = a press, `?set=1` = level 3 (the calibrated gain), `?set=0` = off. NVS `idle_show` is not used.
+- **Dark at every power-up; the button turns the show on and off** (a short press, under 600 ms; polled every 10 ms,
+  50 ms debounce). Not saved: every power-up is dark. `POST /button[?set=0|1]` is the same press. NVS `idle_show` is not
+  used. (2026-11-13 to -16 the button stepped five fixed gains instead; Cameron preferred the gain to adapt.)
+- **The gain adapts: `prph::AutoGain`** (`Config::auto_gain`, prph_core `auto_gain.h`). It tracks the median level of the
+  music over the last minutes, as the calibrated gain alone would give it, and sets the offset that puts it at -22.5 dB,
+  the middle of the swing's window (seven real recordings at loopback level: pooled median -22.7 dB). It learns only
+  from music: the gate open and the tempo known, so talk and a quiet room do not lift it. Moves at most 2.4 dB a minute
+  once it has heard 20 s of music (fast before that), within +-12 dB of the calibrated gain; kept when the show is
+  switched off and on, cleared at power-up. `/status` `hybrid.show.gain` (now), `gain_base`, and `auto_gain`
+  (`offset_db`, `median_db`, `learned_s`, `target_db`).
 - **One strip, 180 LEDs, 2.7 A.** `n_leds` 180 + 0, `n_virtual` 180: the whole picture drawn at the strip's length (as
   the PC's mono show draws one picture per strip), and output 2 (GPIO 12) sends the same LEDs as output 1 (GPIO 16), so
   the strip works on either. The show's limiter `max_ma` 2700 and the hard guard `CONFIG_PRPH_GUARD_MA` 2700 both count

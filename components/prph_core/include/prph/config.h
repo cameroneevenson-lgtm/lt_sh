@@ -29,6 +29,10 @@ struct Config {
     // Measured per hop on the bank against MIC_FLOOR_DB (prph_mic_curve.h); while closed the analysers read a silent
     // readout. See core.h.
     bool silence_gate = false;
+    // Device only: the mic gain follows the median level of the last minutes' music (AutoGain, prph/auto_gain.h), within
+    // +-12 dB of `gain`, aiming at auto_gain_target_db. Off on the PC and in every parity run.
+    bool auto_gain = false;
+    float auto_gain_target_db = -22.5f;
 };
 
 }  // namespace prph

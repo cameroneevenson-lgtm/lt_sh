@@ -132,8 +132,11 @@ constexpr int kProfFeedSum = prph::kStageCount;
 constexpr int kProfAnalyseSum = prph::kStageCount + 1;
 constexpr int kProfRows = prph::kStageCount + 2;
 Timing g_t_stage[kProfRows];
-std::atomic<float> g_gain_req{0.0f};  // > 0: a gain for the analysis task to apply (request_gain)
-std::atomic<float> g_gain_now{0.0f};  // the core's gain, as last applied
+// auto_gain (home build), published by the analysis task after each analysis for /status (httpd reads them cross-task)
+std::atomic<float> g_gain_now{0.0f};    // the bank's gain now: the base x the learned offset
+std::atomic<float> g_ag_offset{0.0f};   // the learned offset, dB
+std::atomic<float> g_ag_median{0.0f};   // the music's tracked median as the base gain gives it, dB
+std::atomic<float> g_ag_learned{0.0f};  // seconds of music heard since boot
 std::atomic<bool> g_prof_reset{false};  // POST /profile/reset: honoured by the analysis task, which owns the Timings
 std::atomic<uint32_t> g_draw_late{0};     // iterations that overran the period (the next wake was already due)
 std::atomic<uint32_t> g_draw_skipped{0};  // show-time slots never drawn (the clock moved on by more than one)
@@ -413,14 +416,17 @@ void analyse_task(void*) {
 #endif
             const int64_t t0 = esp_timer_get_time();
             for (size_t i = 0; i < hop; ++i) g_samples[i] = static_cast<float>(g_raw[i]) * (1.0f / 32768.0f);
-            const float gq = g_gain_req.exchange(0.0f);
-            if (gq > 0.0f) {
-                core.set_gain(gq);
-                g_gain_now.store(core.config().gain, std::memory_order_relaxed);
-            }
             core.feed(g_samples, hop);
             core.analyse(g_out);
             const int64_t ready = esp_timer_get_time();
+            {
+                const prph::AutoGain& ag = core.auto_gain();
+                const float off = core.config().auto_gain ? ag.applied_db() : 0.0f;
+                g_gain_now.store(core.config().gain * prph::db_to_gain(off), std::memory_order_relaxed);
+                g_ag_offset.store(off, std::memory_order_relaxed);
+                g_ag_median.store(ag.median_db(), std::memory_order_relaxed);
+                g_ag_learned.store(ag.learned_s(), std::memory_order_relaxed);
+            }
             g_t_analyse.add(static_cast<uint32_t>(ready - t0), static_cast<uint32_t>(hz));
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
             ev_analysis(static_cast<uint32_t>(ready - t0), core.profile());
@@ -699,10 +705,6 @@ bool start() {
     return true;
 }
 
-void request_gain(float gain) {
-    if (gain > 0.0f) g_gain_req.store(gain, std::memory_order_relaxed);
-}
-
 void profile_reset() { g_prof_reset.store(true, std::memory_order_relaxed); }
 
 void status_json(JsonW& j) {
@@ -718,7 +720,17 @@ void status_json(JsonW& j) {
         j.kvf("brightness", c.brightness, 3);
         j.kv("silence_gate", c.silence_gate);
         const float g = g_gain_now.load(std::memory_order_relaxed);
-        j.kvf("gain", g > 0.0f ? g : c.gain, 3);
+        j.kvf("gain", g > 0.0f ? g : c.gain, 3);  // the bank's gain now (base x the learned offset)
+        j.kvf("gain_base", c.gain, 3);
+        j.obj("auto_gain");
+        j.kv("on", c.auto_gain);
+        if (c.auto_gain) {
+            j.kvf("target_db", c.auto_gain_target_db, 1);
+            j.kvf("offset_db", g_ag_offset.load(std::memory_order_relaxed), 2);
+            j.kvf("median_db", g_ag_median.load(std::memory_order_relaxed), 1);
+            j.kvf("learned_s", g_ag_learned.load(std::memory_order_relaxed), 0);
+        }
+        j.end_obj();
     }
     j.kv("runs", static_cast<unsigned long>(g_runs.load()));
     j.kv("analysing", g_analysing.load());

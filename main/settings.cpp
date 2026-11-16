@@ -199,6 +199,9 @@ prph::Config core_config() {
     c.draw_fps = s.draw_fps;
     c.brightness = s.brightness;
     c.silence_gate = s.silence_gate;  // device only: the room's noise floor is silence
+#if CONFIG_PRPH_HOME
+    c.auto_gain = true;  // the home unit: the gain follows the music's median level (prph/auto_gain.h), no button levels
+#endif
     return c;
 }
 

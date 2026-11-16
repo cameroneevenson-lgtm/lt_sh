@@ -60,6 +60,7 @@
 #include <cstdint>
 
 #include "prph/analyzer.h"
+#include "prph/auto_gain.h"
 #include "prph/buffers.h"
 #include "prph/config.h"
 #include "prph/contrast.h"
@@ -145,8 +146,11 @@ public:
     void restart();
 
     // The mic gain anew (Config::gain, the bank's readout), e.g. from a button; everything else is kept, the show runs on.
-    // Call it between hops on the task that feeds and analyses. The silence gate reads the raw powers: it does not move.
+    // With auto_gain it is the base the learned offset rides on. Call it between hops on the task that feeds and analyses.
+    // The silence gate reads the raw powers: it does not move.
     void set_gain(float gain);
+    // auto_gain's state (applied offset, tracked median, seconds learned); kept by restart(), cleared by init().
+    const AutoGain& auto_gain() const { return auto_gain_; }
 
     // Samples (-1..1) in any chunking, raw into the bank (the gain is its readout's).
     void feed(const float* samples, size_t n);
@@ -209,6 +213,7 @@ private:
     SongEnd song_end_;
     Rise rise_;
     Swing swing_;
+    AutoGain auto_gain_;  // not renewed by restart(): what it learned stays until init()
     Mood mood_;
     SectionMemory sections_;
     Melody melody_;

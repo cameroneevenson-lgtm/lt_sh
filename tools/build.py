@@ -6,7 +6,7 @@
     ... tools\\build.py --never-valid        # the deliberately broken OTA test build (never marks itself valid)
     ... tools\\build.py --ddp                # the DDP receiver (desk) build: CONFIG_PRPH_DDP=y, no show
     ... tools\\build.py --hybrid             # ddp + the on-device show behind an arbiter and the GPIO 17 button
-    ... tools\\build.py --home              # hybrid for the home unit: dark at power-up, button steps the gain, 2.7 A
+    ... tools\\build.py --home              # hybrid for the home unit: dark at power-up, the gain adapts, 2.7 A
 
 It applies `idf_tools.py export --format key-value` to a copy of this environment (the IDF tool paths, the IDF
 python venv), then runs `idf.py build` and `idf.py merge-bin` with the venv's python. Nothing is flashed.

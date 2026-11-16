@@ -37,6 +37,7 @@ bool Core::init(const Config& cfg, Buffers& buf) {
         return false;
     }
     cfg_ = cfg;
+    auto_gain_.reset(cfg.auto_gain_target_db);  // power-up: the calibrated gain, nothing learned
     buf_ = ::new (static_cast<void*>(&buf)) Buffers();
     hop_ = rate / cfg.analysis_hz;  // the profile's rate // analysis_hz
     n_leds_ = leds;
@@ -140,8 +141,8 @@ int64_t Core::lap(Stage s, int64_t since) {
 
 void Core::set_gain(float gain) {
     if (!(gain > 0.0f)) return;
-    bank_.set_gain(gain);
     cfg_.gain = gain;
+    bank_.set_gain(cfg_.auto_gain ? gain * db_to_gain(auto_gain_.applied_db()) : gain);
 }
 
 // The raw samples into the bank (the gain and the curve are its readout's; the gate reads its raw powers).
@@ -234,6 +235,9 @@ void Core::analyse(Features& out) {
     const float landing = song_end_.step(rms_db, dt_d); // ... and the soft landing after the song ends
     const float rise = rise_.step(rms_db, dt_d);        // the music standing over the song's own last ~15 s
     swing_.step(rms_db, dt_d);                          // where the music sits right now, -1 (quiet) .. 1 (loud)
+    // device only: the gain follows the music's median level (the next hop reads with it); music = fed and a known tempo
+    if (cfg_.auto_gain && auto_gain_.step(rms_db, fed_open && tempo_.confidence() >= tempo::TEMPO_CONF_MIN, dt))
+        bank_.set_gain(cfg_.gain * db_to_gain(auto_gain_.applied_db()));
     float strongest = 0.0f;                             // max((e.strength for e in events if e.ring_s == 0.0), default=0.0)
     for (int i = 0; i < events_.n_events(); ++i)
         if (events_.event(i).ring_s == 0.0f && events_.event(i).strength > strongest) strongest = events_.event(i).strength;
